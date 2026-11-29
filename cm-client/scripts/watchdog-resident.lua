@@ -64,11 +64,20 @@ local APP = 'cottage-monitoring'
 
 -- Пароль веб-admin для HTTP hard-restart — только на контроллере (не в git):
 --   Scripting console: config.set('cottage-monitoring', 'lm_admin_password', '…')
-local config = require('config')
-local LM_USER = tostring(config.get(APP, 'lm_admin_user', 'admin') or 'admin')
-local LM_PASS = tostring(config.get(APP, 'lm_admin_password', '') or '')
+--
+-- ВАЖНО: `config` — модуль app-демонов. В resident-скриптах этой прошивки его нет:
+-- require('config') падал с "module 'config' not found" и убивал watchdog ещё до
+-- проверок (live 2026-11-29). Читаем необязательно: без config живы проверки
+-- heartbeat / mqtt_offline / events_stale и мягкий рестарт, а hard-restart
+-- отключается сам (LM_PASS пуст → hard_restart_daemon возвращает false).
+local ok_cfg, config = pcall(require, 'config')
+local LM_USER, LM_PASS, EVENTS_STALE_SEC = 'admin', '', 900
+if ok_cfg and type(config) == 'table' and type(config.get) == 'function' then
+  LM_USER = tostring(config.get(APP, 'lm_admin_user', 'admin') or 'admin')
+  LM_PASS = tostring(config.get(APP, 'lm_admin_password', '') or '')
+  EVENTS_STALE_SEC = tonumber(config.get(APP, 'wd_events_stale_sec', 900)) or 900
+end
 local LM_HOST = '127.0.0.1'  -- сам на себя, с контроллера
-local EVENTS_STALE_SEC = tonumber(config.get(APP, 'wd_events_stale_sec', 900)) or 900
 
 local function now()
   return os.time()
