@@ -66,6 +66,25 @@ elif [[ -d /etc/iptables ]]; then
   iptables-save >/etc/iptables/rules.v4 || true
 fi
 
+echo "== systemd ordering: host deps start after docker.service =="
+# On a fresh boot PostgreSQL/Redis can start before docker0 exists, fail to bind
+# ${DOCKER0_IP} and keep listening on 127.0.0.1 only. Containers then get
+# "connection refused" on host.docker.internal until someone restarts the daemon.
+# The drop-in makes the unit wait for the docker0 interface (incident 2026-11-29).
+for unit in postgresql@.service redis-server.service mosquitto.service; do
+  DROPIN_DIR="/etc/systemd/system/${unit}.d"
+  mkdir -p "$DROPIN_DIR"
+  cat >"$DROPIN_DIR/zz-wait-docker0.conf" <<'EOF'
+[Unit]
+After=docker.service
+Wants=docker.service
+
+[Service]
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do [ -d /sys/class/net/docker0 ] && exit 0; sleep 1; done; exit 1'
+EOF
+done
+systemctl daemon-reload
+
 echo "== verify listeners =="
 ss -tlnp | grep -E ":5432|:6379|:1883" || true
 echo "OK: host deps bound for docker0 (${DOCKER0_IP})"
