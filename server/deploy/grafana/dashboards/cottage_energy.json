@@ -727,14 +727,14 @@
     {
       "id": 19,
       "type": "timeseries",
-      "title": "Потребление за час (kWh)",
+      "title": "Энергия по часам",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 7,
-        "w": 24,
+        "h": 9,
+        "w": 12,
         "x": 0,
         "y": 39
       },
@@ -743,16 +743,24 @@
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) AS \"Hour kWh\"\nFROM events e\nWHERE e.house_id = 'house' AND e.ga = '32/1/57' AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND $__timeFilter(e.ts)\n)\nSELECT date_trunc('hour', s.ts) AS time,\n       sum(s.val - s.prev_v) AS \"кВт·ч\"\nFROM s\nWHERE s.prev_v IS NOT NULL\n  AND s.ts - s.prev_ts <= interval '2 hours'\nGROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "custom": {
-            "fillOpacity": 0,
-            "spanNulls": 3600000,
-            "insertNulls": 172800000,
-            "lineInterpolation": "linear"
+            "fillOpacity": 85,
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "drawStyle": "bars",
+            "lineWidth": 0,
+            "barAlignment": 0,
+            "barWidthFactor": 0.8,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "gradientMode": "none"
           },
           "unit": "suffix:kWh"
         }
@@ -768,7 +776,184 @@
           "sort": "none"
         }
       },
-      "description": "Энергия за час, кВт·ч."
+      "description": "Расход за каждый час, кВт·ч — дельта кумулятивного счётчика 32/1/59. Разрывы длиннее 2 ч (контроллер был offline) не превращаются в ложный всплеск."
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Энергия по дням (МСК)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 39
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND $__timeFilter(e.ts)\n)\nSELECT (date_trunc('day', s.ts AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow') AS time,\n       sum(s.val - s.prev_v) AS \"кВт·ч\"\nFROM s\nWHERE s.prev_v IS NOT NULL\n  AND s.ts - s.prev_ts <= interval '2 hours'\nGROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 85,
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "drawStyle": "bars",
+            "lineWidth": 0,
+            "barAlignment": 0,
+            "barWidthFactor": 0.8,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "gradientMode": "none"
+          },
+          "unit": "suffix:kWh"
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "description": "Суточный расход, кВт·ч. Сутки считаются по московскому времени.",
+      "timeFrom": "30d"
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Сегодня vs вчера по часам",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 48
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= ((date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') - interval '1 day') AT TIME ZONE 'Europe/Moscow')\n    AND e.ts <  ((date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') + interval '1 day') AT TIME ZONE 'Europe/Moscow')\n), h AS (\n  SELECT date_trunc('hour', s.ts AT TIME ZONE 'Europe/Moscow') AS h_local,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL\n    AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n)\nSELECT (date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') + (h_local - date_trunc('day', h_local))) AT TIME ZONE 'Europe/Moscow' AS time,\n       sum(kwh) FILTER (WHERE h_local >= date_trunc('day', now() AT TIME ZONE 'Europe/Moscow')) AS \"Сегодня\",\n       sum(kwh) FILTER (WHERE h_local <  date_trunc('day', now() AT TIME ZONE 'Europe/Moscow')) AS \"Вчера\"\nFROM h\nGROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 85,
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "drawStyle": "bars",
+            "lineWidth": 0,
+            "barAlignment": 0,
+            "barWidthFactor": 0.8,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "gradientMode": "none"
+          },
+          "unit": "suffix:kWh"
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "description": "Сгруппированные столбики: час сегодняшнего дня рядом с тем же часом вчера.",
+      "timeFrom": "today"
+    },
+    {
+      "id": 22,
+      "type": "row",
+      "title": "Деньги",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 57
+      },
+      "collapsed": false
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Стоимость по дням, ₽",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 58
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND $__timeFilter(e.ts)\n)\nSELECT (date_trunc('day', s.ts AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow') AS time,\n       sum(s.val - s.prev_v) * 7.46 AS \"₽\"\nFROM s\nWHERE s.prev_v IS NOT NULL\n  AND s.ts - s.prev_ts <= interval '2 hours'\nGROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 85,
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "drawStyle": "bars",
+            "lineWidth": 0,
+            "barAlignment": 0,
+            "barWidthFactor": 0.8,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "gradientMode": "none"
+          },
+          "unit": "currencyRUB"
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "description": "Суточный расход × тариф 7.46 ₽/кВт·ч (сельский, Московская область, одноставочный, 1-й диапазон).",
+      "timeFrom": "30d"
     }
   ]
 }

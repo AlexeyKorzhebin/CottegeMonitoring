@@ -15,6 +15,23 @@ CS_NUM = "(cs.value #>> '{}')::double precision"
 CS_BOOL = "CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END"
 CS_JOIN = "replace(cs.ga, '-', '/')"
 
+# Одноставочный тариф, сельский населённый пункт, Московская область.
+# II полугодие 2026 (с 01.07.2026): 7.46 ₽/кВт·ч — 1-й диапазон (до 3900 кВт·ч/мес),
+# 8.04 — 2-й (3900–6000), 10.86 — 3-й. Распоряжение Комитета по ценам и тарифам МО
+# № 396-Р от 29.12.2025. Если регион/категория другие — менять здесь одно число.
+TARIFF_RUB_KWH = 7.46
+
+# Порог для gauge мощности дома: зелёный до 4 кВт, жёлтый до 7, красный выше.
+POWER_THRESHOLDS = {
+    "mode": "absolute",
+    "steps": [
+        {"color": "semi-dark-green", "value": None},
+        {"color": "semi-dark-yellow", "value": 4000},
+        {"color": "orange", "value": 7000},
+        {"color": "semi-dark-red", "value": 9000},
+    ],
+}
+
 # Instant lights: status 1/2/* (wall switches), not stale control 1/1/* (R-017).
 LIGHTS_NOW_DESC = (
     "Жёлтая лампа = горит, тёмная = выключен. "
@@ -307,6 +324,48 @@ def timeseries(
     return p
 
 
+def bars(
+    title,
+    x,
+    y,
+    w,
+    h,
+    sql,
+    unit=None,
+    description=None,
+    stacking="none",
+    bar_width=0.8,
+    time_from=None,
+):
+    """Bar chart on a time axis — one bar per bucket, no smoothing.
+
+    Bars are quantities (kWh per hour/day), not levels: keep spanNulls and
+    insertNulls off, otherwise a missing bucket would be bridged by a line.
+    Several series are drawn side by side (grouped) unless stacking != "none".
+    """
+    p = timeseries(title, x, y, w, h, sql, unit=unit, description=description)
+    custom = p["fieldConfig"]["defaults"]["custom"]
+    custom.update(
+        {
+            "drawStyle": "bars",
+            "lineWidth": 0,
+            "fillOpacity": 85,
+            "barAlignment": 0,
+            "barWidthFactor": bar_width,
+            "stacking": {"mode": stacking, "group": "A"},
+            "gradientMode": "none",
+            "spanNulls": False,
+        }
+    )
+    custom.pop("insertNulls", None)
+    p["options"]["tooltip"] = {"mode": "multi", "sort": "none"}
+    if time_from:
+        # Panel-level range override: daily bars need 30 days although the
+        # dashboard default is 24h.
+        p["timeFrom"] = time_from
+    return p
+
+
 def stat(
     title,
     x,
@@ -345,6 +404,45 @@ def stat(
         "colorMode": color_mode,
         "graphMode": graph_mode,
         "textMode": text_mode,
+    }
+    if description:
+        p["description"] = description
+    return p
+
+
+def gauge(
+    title,
+    x,
+    y,
+    w,
+    h,
+    sql,
+    unit=None,
+    decimals=1,
+    min_value=0,
+    max_value=100,
+    thresholds=None,
+    description=None,
+):
+    """Single-value gauge with thresholds (shows how close to the limit)."""
+    p = panel_common(title, "gauge", x, y, w, h)
+    p["targets"] = [sql_target("A", sql, fmt="table")]
+    defaults: dict = {
+        "decimals": decimals,
+        "min": min_value,
+        "max": max_value,
+        "color": {"mode": "thresholds"},
+    }
+    if unit:
+        defaults["unit"] = unit
+    if thresholds:
+        defaults["thresholds"] = thresholds
+    p["fieldConfig"] = {"defaults": defaults}
+    p["options"] = {
+        "reduceOptions": {"calcs": ["lastNotNull"]},
+        "showThresholdLabels": False,
+        "showThresholdMarkers": True,
+        "orientation": "auto",
     }
     if description:
         p["description"] = description
@@ -701,6 +799,57 @@ def dashboard(title: str, uid: str, panels: list, tags: list[str], refresh="30s"
     }
 
 
+def _energy_kwh_sql(start_expr: str, end_expr: str = "now()", multiplier: float | None = None) -> str:
+    """kWh between two timestamps as deltas of the cumulative meter 32/1/59.
+
+    The per-day register 32/1/58 arrives once a day (1 point / 48 h) and cannot be
+    used for arithmetic; the cumulative total is sampled every ~2 min.
+    """
+    value = "coalesce(sum(s.val - s.prev_v), 0)"
+    if multiplier is not None:
+        value = f"({value} * {multiplier})"
+    return f"""
+WITH s AS (
+  SELECT e.ts,
+         {NUM} AS val,
+         lag({NUM}) OVER (ORDER BY e.ts) AS prev_v,
+         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts
+  FROM events e
+  WHERE e.house_id = 'house' AND e.ga = '32/1/59'
+    AND e.ts >= {start_expr}
+    AND e.ts < {end_expr}
+)
+SELECT now() AS time, round(({value})::numeric, 2) AS value
+FROM s
+WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'
+""".strip()
+
+
+def _energy_delta_pct_sql(day_start: str, yday_start: str) -> str:
+    """Today vs yesterday energy delta, % (negative = cheaper)."""
+    return f"""
+WITH s AS (
+  SELECT e.ts,
+         {NUM} AS val,
+         lag({NUM}) OVER (ORDER BY e.ts) AS prev_v,
+         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts
+  FROM events e
+  WHERE e.house_id = 'house' AND e.ga = '32/1/59'
+    AND e.ts >= {yday_start}
+    AND e.ts < now()
+), a AS (
+  SELECT
+    sum(s.val - s.prev_v) FILTER (WHERE s.ts >= {day_start}) AS today_kwh,
+    sum(s.val - s.prev_v) FILTER (WHERE s.ts <  now() - interval '1 day') AS yday_kwh
+  FROM s
+  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'
+)
+SELECT now() AS time,
+       round((((today_kwh / nullif(yday_kwh, 0)) - 1) * 100)::numeric, 1) AS value
+FROM a
+""".strip()
+
+
 def overview():
     global _PANEL_ID
     _PANEL_ID = 0
@@ -748,11 +897,11 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '1/7/1'
         )
     )
     panels.append(
-        stat(
+        gauge(
             "Мощность сейчас",
             6,
             y,
-            3,
+            5,
             4,
             f"""
 SELECT cs.ts AS time, {CS_NUM} AS value
@@ -761,18 +910,22 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/1/35'
 """.strip(),
             unit="watt",
             decimals=0,
+            min_value=0,
+            max_value=10000,
+            thresholds=POWER_THRESHOLDS,
             description=(
-                "Total P — активная мощность (сколько реально потребляем прямо сейчас), Вт."
+                "Total P — активная мощность (сколько реально потребляем прямо сейчас), Вт. "
+                "Зелёный до 4 кВт, жёлтый 4–7, красный выше 9."
             ),
         )
     )
     panels.append(
-        meter_stat("Показания счётчика", 9, y, 5, 4)
+        meter_stat("Показания счётчика", 11, y, 5, 4)
     )
     panels.append(
         stat(
             "За сутки",
-            14,
+            16,
             y,
             3,
             4,
@@ -789,7 +942,7 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/1/58'
     panels.append(
         stat(
             "Улица",
-            17,
+            19,
             y,
             2,
             4,
@@ -806,9 +959,9 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/5/1'
     panels.append(
         stat(
             "PF (коэф. мощности)",
-            19,
+            21,
             y,
-            5,
+            3,
             4,
             f"""
 SELECT cs.ts AS time, {CS_NUM} AS value
@@ -849,6 +1002,94 @@ ORDER BY 1
         )
     )
     y += 7
+
+    # Деньги и сравнение с вчера. Считаем дельты кумулятивного счётчика 32/1/59:
+    # регистр "за сутки" (32/1/58) приходит раз в день и для арифметики не годится.
+    day_start = "(date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow')"
+    yday_start = f"({day_start} - interval '1 day')"
+    panels.append(row("Расход и деньги", y))
+    y += 1
+    panels.append(
+        stat(
+            "Стоимость за сутки, ₽",
+            0,
+            y,
+            4,
+            4,
+            _energy_kwh_sql(day_start, multiplier=TARIFF_RUB_KWH),
+            unit="currencyRUB",
+            decimals=0,
+            description=(
+                f"Сегодняшний расход × тариф {TARIFF_RUB_KWH:.2f} ₽/кВт·ч "
+                "(сельский, Московская область, одноставочный)."
+            ),
+        )
+    )
+    panels.append(
+        stat(
+            "Сегодня, кВт·ч",
+            4,
+            y,
+            4,
+            4,
+            _energy_kwh_sql(day_start),
+            unit="suffix:kWh",
+            decimals=2,
+            description="Расход с 00:00 МСК по дельтам счётчика 32/1/59.",
+        )
+    )
+    panels.append(
+        stat(
+            "Вчера (к этому часу)",
+            8,
+            y,
+            4,
+            4,
+            _energy_kwh_sql(yday_start, "now() - interval '1 day'"),
+            unit="suffix:kWh",
+            decimals=2,
+            description="Расход вчера за тот же интервал, что прошёл с 00:00 сегодня (МСК).",
+        )
+    )
+    delta_pct = stat(
+        "Δ к вчера",
+        12,
+        y,
+        4,
+        4,
+        _energy_delta_pct_sql(day_start, yday_start),
+        unit="percent",
+        decimals=1,
+        description="Расход сегодня против вчера за тот же интервал, %. Отрицательное — экономнее.",
+    )
+    delta_pct["fieldConfig"]["defaults"]["thresholds"] = {
+        "mode": "absolute",
+        "steps": [
+            {"color": "semi-dark-green", "value": None},
+            {"color": "semi-dark-yellow", "value": 0},
+            {"color": "semi-dark-red", "value": 5},
+        ],
+    }
+    panels.append(delta_pct)
+    panels.append(
+        stat(
+            "Свет включён, шт",
+            16,
+            y,
+            4,
+            4,
+            """
+SELECT now() AS time, count(*) AS value
+FROM current_state cs
+WHERE cs.house_id = 'house'
+  AND replace(cs.ga, '-', '/') LIKE '1/2/%'
+  AND lower(cs.value #>> '{}') IN ('true','t','1')
+""".strip(),
+            decimals=0,
+            description="Сколько статусов света 1/2/* сейчас в положении ON.",
+        )
+    )
+    y += 4
 
     panels.append(row("Свет", y))
     y += 1
@@ -1139,23 +1380,139 @@ GROUP BY 1 ORDER BY 1
 
     panels.append(row("Потребление", y))
     y += 1
+
+    # Bars are built from deltas of the cumulative meter (32/1/59). The per-hour
+    # (32/1/57) and per-day (32/1/58) registers are published too rarely
+    # (27 points / 48 h and 1 point / 48 h) to build bars from them.
     panels.append(
-        timeseries(
-            "Потребление за час (kWh)",
+        bars(
+            "Энергия по часам",
             0,
             y,
-            24,
-            7,
+            12,
+            9,
             f"""
-SELECT
-  $__timeGroupAlias(e.ts, $__interval),
-  avg({NUM}) AS "Hour kWh"
-FROM events e
-WHERE e.house_id = 'house' AND e.ga = '32/1/57' AND $__timeFilter(e.ts)
+WITH s AS (
+  SELECT e.ts,
+         {NUM} AS val,
+         lag({NUM}) OVER (ORDER BY e.ts) AS prev_v,
+         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts
+  FROM events e
+  WHERE e.house_id = 'house' AND e.ga = '32/1/59'
+    AND $__timeFilter(e.ts)
+)
+SELECT date_trunc('hour', s.ts) AS time,
+       sum(s.val - s.prev_v) AS "кВт·ч"
+FROM s
+WHERE s.prev_v IS NOT NULL
+  AND s.ts - s.prev_ts <= interval '2 hours'
 GROUP BY 1 ORDER BY 1
 """.strip(),
             unit="suffix:kWh",
-            description="Энергия за час, кВт·ч.",
+            description="Расход за каждый час, кВт·ч — дельта кумулятивного счётчика 32/1/59. "
+            "Разрывы длиннее 2 ч (контроллер был offline) не превращаются в ложный всплеск.",
+        )
+    )
+    panels.append(
+        bars(
+            "Энергия по дням (МСК)",
+            12,
+            y,
+            12,
+            9,
+            f"""
+WITH s AS (
+  SELECT e.ts,
+         {NUM} AS val,
+         lag({NUM}) OVER (ORDER BY e.ts) AS prev_v,
+         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts
+  FROM events e
+  WHERE e.house_id = 'house' AND e.ga = '32/1/59'
+    AND $__timeFilter(e.ts)
+)
+SELECT (date_trunc('day', s.ts AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow') AS time,
+       sum(s.val - s.prev_v) AS "кВт·ч"
+FROM s
+WHERE s.prev_v IS NOT NULL
+  AND s.ts - s.prev_ts <= interval '2 hours'
+GROUP BY 1 ORDER BY 1
+""".strip(),
+            unit="suffix:kWh",
+            description="Суточный расход, кВт·ч. Сутки считаются по московскому времени.",
+            time_from="30d",
+        )
+    )
+    y += 9
+    panels.append(
+        bars(
+            "Сегодня vs вчера по часам",
+            0,
+            y,
+            24,
+            9,
+            f"""
+WITH s AS (
+  SELECT e.ts,
+         {NUM} AS val,
+         lag({NUM}) OVER (ORDER BY e.ts) AS prev_v,
+         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts
+  FROM events e
+  WHERE e.house_id = 'house' AND e.ga = '32/1/59'
+    AND e.ts >= ((date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') - interval '1 day') AT TIME ZONE 'Europe/Moscow')
+    AND e.ts <  ((date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') + interval '1 day') AT TIME ZONE 'Europe/Moscow')
+), h AS (
+  SELECT date_trunc('hour', s.ts AT TIME ZONE 'Europe/Moscow') AS h_local,
+         sum(s.val - s.prev_v) AS kwh
+  FROM s
+  WHERE s.prev_v IS NOT NULL
+    AND s.ts - s.prev_ts <= interval '2 hours'
+  GROUP BY 1
+)
+SELECT (date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') + (h_local - date_trunc('day', h_local))) AT TIME ZONE 'Europe/Moscow' AS time,
+       sum(kwh) FILTER (WHERE h_local >= date_trunc('day', now() AT TIME ZONE 'Europe/Moscow')) AS "Сегодня",
+       sum(kwh) FILTER (WHERE h_local <  date_trunc('day', now() AT TIME ZONE 'Europe/Moscow')) AS "Вчера"
+FROM h
+GROUP BY 1 ORDER BY 1
+""".strip(),
+            unit="suffix:kWh",
+            description="Сгруппированные столбики: час сегодняшнего дня рядом с тем же часом вчера.",
+            time_from="today",
+        )
+    )
+    y += 9
+
+    panels.append(row("Деньги", y))
+    y += 1
+    panels.append(
+        bars(
+            "Стоимость по дням, ₽",
+            0,
+            y,
+            24,
+            9,
+            f"""
+WITH s AS (
+  SELECT e.ts,
+         {NUM} AS val,
+         lag({NUM}) OVER (ORDER BY e.ts) AS prev_v,
+         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts
+  FROM events e
+  WHERE e.house_id = 'house' AND e.ga = '32/1/59'
+    AND $__timeFilter(e.ts)
+)
+SELECT (date_trunc('day', s.ts AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow') AS time,
+       sum(s.val - s.prev_v) * {TARIFF_RUB_KWH} AS "₽"
+FROM s
+WHERE s.prev_v IS NOT NULL
+  AND s.ts - s.prev_ts <= interval '2 hours'
+GROUP BY 1 ORDER BY 1
+""".strip(),
+            unit="currencyRUB",
+            description=(
+                f"Суточный расход × тариф {TARIFF_RUB_KWH:.2f} ₽/кВт·ч "
+                "(сельский, Московская область, одноставочный, 1-й диапазон)."
+            ),
+            time_from="30d",
         )
     )
 
@@ -1291,21 +1648,29 @@ ORDER BY f.zone
             ),
         )
     )
-    panels.append(
-        timeseries(
-            "Температура В ПОЛУ (1/3/*)",
-            14,
-            y,
-            10,
-            10,
-            _floor_temp_history_sql(HEAT_ZONES),
-            unit="celsius",
-            description=(
-                "Все зоны ТП из manage_warm_floor (1/3/*), не только комнаты с картой. "
-                "В т.ч. тамбур, холлы, ванные, кабинет, гостевая."
-            ),
-        )
+    floor_ts = timeseries(
+        "Температура В ПОЛУ (1/3/*)",
+        14,
+        y,
+        10,
+        10,
+        _floor_temp_history_sql(HEAT_ZONES),
+        unit="celsius",
+        description=(
+            "Все зоны ТП из manage_warm_floor (1/3/*), не только комнаты с картой. "
+            "В т.ч. тамбур, холлы, ванные, кабинет, гостевая. "
+            "Красная линия — защитный предел 28 °C."
+        ),
     )
+    floor_ts["fieldConfig"]["defaults"]["thresholds"] = {
+        "mode": "absolute",
+        "steps": [
+            {"color": "transparent", "value": None},
+            {"color": "semi-dark-red", "value": 28},
+        ],
+    }
+    floor_ts["fieldConfig"]["defaults"]["custom"]["thresholdsStyle"] = {"mode": "line"}
+    panels.append(floor_ts)
     y += 10
 
     panels.append(row("Реле отопления (история)", y))
@@ -1331,6 +1696,43 @@ ORDER BY f.zone
     )
 
 
+def _light_hours_sql(rooms: list[tuple[str, str]]) -> str:
+    """Hours ON per room over the panel range (state at range start is seeded)."""
+    cases = " ".join(f"WHEN '{ga}' THEN '{name}'" for name, ga in rooms)
+    gas = ", ".join(f"'{ga}'" for _name, ga in rooms)
+    return f"""
+WITH seeded AS (
+  SELECT $__timeFrom()::timestamptz AS ts, e.ga, e.value
+  FROM (
+    SELECT DISTINCT ON (ga) ga, value
+    FROM events
+    WHERE house_id = 'house' AND ga IN ({gas})
+      AND ts < $__timeFrom()::timestamptz
+    ORDER BY ga, ts DESC
+  ) e
+  UNION ALL
+  SELECT e.ts, e.ga, e.value
+  FROM events e
+  WHERE e.house_id = 'house' AND e.ga IN ({gas}) AND $__timeFilter(e.ts)
+),
+d AS (
+  SELECT s.ga, s.ts,
+         CASE WHEN lower(s.value #>> '{{}}') IN ('true','t','1') THEN 1 ELSE 0 END AS on,
+         lead(s.ts) OVER (PARTITION BY s.ga ORDER BY s.ts) AS next_ts
+  FROM seeded s
+)
+SELECT
+  CASE d.ga {cases} END AS room,
+  round((sum(EXTRACT(EPOCH FROM (coalesce(d.next_ts, least(now(), $__timeTo()::timestamptz)) - d.ts)))
+         FILTER (WHERE d.on = 1))::numeric / 3600.0, 2) AS hours
+FROM d
+GROUP BY d.ga
+HAVING sum(EXTRACT(EPOCH FROM (coalesce(d.next_ts, least(now(), $__timeTo()::timestamptz)) - d.ts)))
+       FILTER (WHERE d.on = 1) > 0
+ORDER BY hours DESC
+""".strip()
+
+
 def lights():
     global _PANEL_ID
     _PANEL_ID = 0
@@ -1351,6 +1753,55 @@ def lights():
     y += 9
     panels.append(light_history("2 этаж", 0, y, 16, 9, LIGHTS_2F))
     panels.append(light_history("Улица", 16, y, 8, 9, LIGHTS_OUT))
+    y += 9
+
+    panels.append(row("Сколько горело", y))
+    y += 1
+    panels.append(
+        table(
+            "Часы горения по комнатам",
+            0,
+            y,
+            24,
+            10,
+            _light_hours_sql(LIGHTS_1F + LIGHTS_2F + LIGHTS_OUT),
+            description=(
+                "Суммарное время в состоянии ON за выбранный период. "
+                "Считается по событиям 1/2/*, состояние на начало периода учитывается. "
+                "Шкала: зелёный до 2 ч, жёлтый до 4, оранжевый до 6, красный больше."
+            ),
+            field_config={
+                "defaults": {},
+                "overrides": [
+                    {
+                        "matcher": {"id": "byName", "options": "hours"},
+                        "properties": [
+                            {"id": "unit", "value": "h"},
+                            {"id": "decimals", "value": 1},
+                            {"id": "min", "value": 0},
+                            {"id": "max", "value": 8},
+                            {
+                                "id": "custom.cellOptions",
+                                "value": {"type": "gauge", "mode": "gradient"},
+                            },
+                            {
+                                "id": "thresholds",
+                                "value": {
+                                    "mode": "absolute",
+                                    "steps": [
+                                        {"color": "semi-dark-green", "value": None},
+                                        {"color": "semi-dark-yellow", "value": 2},
+                                        {"color": "orange", "value": 4},
+                                        {"color": "semi-dark-red", "value": 6},
+                                    ],
+                                },
+                            },
+                        ],
+                    }
+                ],
+            },
+        )
+    )
     return dashboard(
         "Cottage — Lights",
         "cottage-lights",
@@ -1582,6 +2033,24 @@ def lm_load():
             ("load15", "34/1/8", "Средняя загрузка за 15 мин (GA 34/1/8). Алерт при >2.0."),
         ]
     ):
+        if ga == "34/1/8":
+            # load15 — единственный, по которому есть алерт: gauge нагляднее цифры.
+            panels.append(
+                gauge(
+                    title,
+                    i * 4,
+                    y,
+                    4,
+                    4,
+                    _load_latest_sql(ga),
+                    decimals=2,
+                    min_value=0,
+                    max_value=3,
+                    thresholds=LOAD_THRESHOLDS,
+                    description=desc,
+                )
+            )
+            continue
         p = stat(
             title,
             i * 4,
@@ -1757,6 +2226,15 @@ AI_MISSING_NUM_MAPPINGS = [
 AI_SRV_FRESH = "3 minutes"
 AI_SRV_HEARTBEAT_GAS = ("35/1/2", "35/1/3", "35/1/4", "35/1/8", "35/1/10")
 
+# Zigbee-розетка AI-SRV_Switcher. Не путать мощность розетки 35/1/20 с GPU 35/1/10.
+AI_SRV_PLUG_STATUS_GA = "32/6/6"
+AI_SRV_PLUG_METRICS = (
+    ("Мощность розетки", "35/1/20", "watt", 0),
+    ("Ток розетки", "35/1/21", "amp", 2),
+    ("Напряжение розетки", "35/1/22", "volt", 1),
+    ("Энергия розетки", "35/1/23", "suffix:kWh", 2),
+)
+
 # GA 35/1/9 = used GiB; отдельного free нет. Total из спеки / live max ≈ 63.1.
 AI_VRAM_TOTAL_GIB = 64.0
 # Мало свободно → красный; много → зелёный.
@@ -1876,7 +2354,7 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'
 
 def _cs_latest_num_sql(ga: str) -> str:
     return f"""
-SELECT cs.ts AS time, {CS_NUM} AS value
+SELECT now() AS time, {CS_NUM} AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'
 """.strip()
@@ -1937,43 +2415,58 @@ def _ai_events_ts_sql(series: list[tuple[str, str]], *, expr_by_ga: dict | None 
 WITH bounds AS (
   SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1
 ),
-last_before AS (
-  SELECT DISTINCT ON (e.ga)
-    b.t0 AS ts,
-    e.ga,
-    e.value
-  FROM events e
-  CROSS JOIN bounds b
-  WHERE e.house_id = 'house'
-    AND e.ga IN ({gas})
-    AND e.ts < b.t0
-  ORDER BY e.ga, e.ts DESC
-),
-in_range AS (
+src AS (
   SELECT e.ts, e.ga, e.value
   FROM events e
+  WHERE e.house_id = 'house' AND e.ga IN ({gas})
+  UNION ALL
+  SELECT cs.ts, replace(cs.ga, '-', '/') AS ga, cs.value
+  FROM current_state cs
+  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') IN ({gas})
+),
+last_before AS (
+  SELECT DISTINCT ON (s.ga)
+    b.t0 AS ts,
+    s.ga,
+    s.value
+  FROM src s
   CROSS JOIN bounds b
-  WHERE e.house_id = 'house'
-    AND e.ga IN ({gas})
-    AND e.ts >= b.t0 AND e.ts <= b.t1
+  WHERE s.ts < b.t0
+  ORDER BY s.ga, s.ts DESC
+),
+cs_hold AS (
+  SELECT b.t0 AS ts, replace(cs.ga, '-', '/') AS ga, cs.value
+  FROM current_state cs
+  CROSS JOIN bounds b
+  WHERE cs.house_id = 'house'
+    AND replace(cs.ga, '-', '/') IN ({gas})
+    AND NOT EXISTS (
+      SELECT 1 FROM last_before lb WHERE lb.ga = replace(cs.ga, '-', '/')
+    )
+),
+in_range AS (
+  SELECT s.ts, s.ga, s.value
+  FROM src s
+  CROSS JOIN bounds b
+  WHERE s.ts >= b.t0 AND s.ts <= b.t1
 ),
 last_at_end AS (
-  SELECT DISTINCT ON (e.ga)
+  SELECT DISTINCT ON (s.ga)
     b.t1 AS ts,
-    e.ga,
-    e.value
-  FROM events e
+    s.ga,
+    s.value
+  FROM src s
   CROSS JOIN bounds b
-  WHERE e.house_id = 'house'
-    AND e.ga IN ({gas})
-    AND e.ts <= b.t1
-  ORDER BY e.ga, e.ts DESC
+  WHERE s.ts <= b.t1
+  ORDER BY s.ga, s.ts DESC
 )
 SELECT
   $__timeGroupAlias(e.ts, $__interval),
   {avgs}
 FROM (
   SELECT ts, ga, value FROM last_before
+  UNION ALL
+  SELECT ts, ga, value FROM cs_hold
   UNION ALL
   SELECT ts, ga, value FROM in_range
   UNION ALL
@@ -1984,7 +2477,7 @@ GROUP BY 1 ORDER BY 1
 
 
 def ai_srv():
-    """GPU host AI-SRV metrics from GA 35/1/1..19."""
+    """GPU host AI-SRV metrics from GA 35/1/1..19 plus plug 32/6/6 and 35/1/20–23."""
     global _PANEL_ID
     _PANEL_ID = 0
     panels = []
@@ -2293,6 +2786,131 @@ def ai_srv():
         },
     ]
     panels.append(ts_host)
+    y += 8
+
+    panels.append(row("Розетка AI-SRV_Switcher", y))
+    y += 1
+    panels.append(
+        on_off_stat(
+            "Розетка",
+            0,
+            y,
+            4,
+            4,
+            f"""
+SELECT now() AS time, {CS_BOOL} AS value
+FROM current_state cs
+WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
+""".strip(),
+            description=(
+                "GA 32/6/6 — status Zigbee-розетки AI-SRV_Switcher. "
+                "Пишем в control 32/6/5, здесь только факт вкл/выкл."
+            ),
+        )
+    )
+    for i, (title, ga, unit, decimals) in enumerate(AI_SRV_PLUG_METRICS):
+        panels.append(
+            stat(
+                title,
+                4 + i * 5,
+                y,
+                5,
+                4,
+                _cs_latest_num_sql(ga),
+                unit=unit,
+                decimals=decimals,
+                description=(
+                    f"GA {ga} — розетка AI-SRV_Switcher. "
+                    "Не путать с мощностью GPU 35/1/10."
+                ),
+            )
+        )
+    y += 4
+    # Мощность/ток/напряжение и энергия — разные масштабы (Вт vs кВт·ч vs В),
+    # на одной оси энергия и ток были нечитаемы. Два графика + столбики по дням.
+    ts_plug_power = timeseries(
+        "Розетка: мощность / ток / напряжение",
+        0,
+        y,
+        12,
+        8,
+        _ai_events_ts_sql(
+            [
+                ("35/1/20", "Мощность"),
+                ("35/1/21", "Ток"),
+                ("35/1/22", "Напряжение"),
+            ]
+        ),
+        description=(
+            "GA 35/1/20–22 розетки AI-SRV_Switcher (Вт / А / В). "
+            "Не путать с мощностью GPU 35/1/10."
+        ),
+        span_nulls_ms=SPAN_NULLS_AI_SRV_MS,
+    )
+    ts_plug_power["fieldConfig"]["overrides"] = [
+        {
+            "matcher": {"id": "byName", "options": "Мощность"},
+            "properties": [{"id": "unit", "value": "watt"}],
+        },
+        {
+            "matcher": {"id": "byName", "options": "Ток"},
+            "properties": [
+                {"id": "unit", "value": "amp"},
+                {"id": "custom.axisPlacement", "value": "right"},
+            ],
+        },
+        {
+            "matcher": {"id": "byName", "options": "Напряжение"},
+            "properties": [
+                {"id": "unit", "value": "volt"},
+                {"id": "custom.axisPlacement", "value": "right"},
+            ],
+        },
+    ]
+    panels.append(ts_plug_power)
+    panels.append(
+        timeseries(
+            "Розетка: энергия, кВт·ч",
+            12,
+            y,
+            12,
+            8,
+            _ai_events_ts_sql([("35/1/23", "Энергия")]),
+            unit="suffix:kWh",
+            description="GA 35/1/23 — накопленная энергия розетки AI-SRV_Switcher.",
+            span_nulls_ms=SPAN_NULLS_AI_SRV_MS,
+        )
+    )
+    y += 8
+    panels.append(
+        bars(
+            "Энергия розетки по дням",
+            0,
+            y,
+            24,
+            8,
+            f"""
+WITH s AS (
+  SELECT e.ts,
+         {NUM} AS val,
+         lag({NUM}) OVER (ORDER BY e.ts) AS prev_v,
+         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts
+  FROM events e
+  WHERE e.house_id = 'house' AND e.ga = '35/1/23'
+    AND $__timeFilter(e.ts)
+)
+SELECT (date_trunc('day', s.ts AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow') AS time,
+       sum(s.val - s.prev_v) AS "кВт·ч"
+FROM s
+WHERE s.prev_v IS NOT NULL
+  AND s.ts - s.prev_ts <= interval '2 hours'
+GROUP BY 1 ORDER BY 1
+""".strip(),
+            unit="suffix:kWh",
+            description="Суточная энергия розетки AI-SRV (дельта 35/1/23), сутки по МСК.",
+            time_from="30d",
+        )
+    )
     y += 8
 
     panels.append(row("Авария", y))

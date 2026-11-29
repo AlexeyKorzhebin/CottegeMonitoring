@@ -310,9 +310,25 @@
             "fillOpacity": 0,
             "spanNulls": 3600000,
             "insertNulls": 172800000,
-            "lineInterpolation": "linear"
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "line"
+            }
           },
-          "unit": "celsius"
+          "unit": "celsius",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "semi-dark-red",
+                "value": 28
+              }
+            ]
+          }
         }
       },
       "options": {
@@ -326,7 +342,7 @@
           "sort": "none"
         }
       },
-      "description": "Все зоны ТП из manage_warm_floor (1/3/*), не только комнаты с картой. В т.ч. тамбур, холлы, ванные, кабинет, гостевая."
+      "description": "Все зоны ТП из manage_warm_floor (1/3/*), не только комнаты с картой. В т.ч. тамбур, холлы, ванные, кабинет, гостевая. Красная линия — защитный предел 28 °C."
     },
     {
       "id": 10,

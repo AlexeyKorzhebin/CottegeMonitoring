@@ -238,7 +238,7 @@
     },
     {
       "id": 5,
-      "type": "stat",
+      "type": "gauge",
       "title": "Мощность сейчас",
       "datasource": {
         "type": "postgres",
@@ -246,7 +246,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 3,
+        "w": 5,
         "x": 6,
         "y": 3
       },
@@ -261,10 +261,33 @@
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
+          "min": 0,
+          "max": 10000,
           "color": {
             "mode": "thresholds"
           },
-          "unit": "watt"
+          "unit": "watt",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "semi-dark-green",
+                "value": null
+              },
+              {
+                "color": "semi-dark-yellow",
+                "value": 4000
+              },
+              {
+                "color": "orange",
+                "value": 7000
+              },
+              {
+                "color": "semi-dark-red",
+                "value": 9000
+              }
+            ]
+          }
         }
       },
       "options": {
@@ -273,11 +296,11 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "auto"
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "orientation": "auto"
       },
-      "description": "Total P — активная мощность (сколько реально потребляем прямо сейчас), Вт."
+      "description": "Total P — активная мощность (сколько реально потребляем прямо сейчас), Вт. Зелёный до 4 кВт, жёлтый 4–7, красный выше 9."
     },
     {
       "id": 6,
@@ -290,7 +313,7 @@
       "gridPos": {
         "h": 4,
         "w": 5,
-        "x": 9,
+        "x": 11,
         "y": 3
       },
       "targets": [
@@ -333,7 +356,7 @@
       "gridPos": {
         "h": 4,
         "w": 3,
-        "x": 14,
+        "x": 16,
         "y": 3
       },
       "targets": [
@@ -376,7 +399,7 @@
       "gridPos": {
         "h": 4,
         "w": 2,
-        "x": 17,
+        "x": 19,
         "y": 3
       },
       "targets": [
@@ -418,8 +441,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 5,
-        "x": 19,
+        "w": 3,
+        "x": 21,
         "y": 3
       },
       "targets": [
@@ -499,7 +522,7 @@
     {
       "id": 11,
       "type": "row",
-      "title": "Свет",
+      "title": "Расход и деньги",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -510,6 +533,249 @@
     },
     {
       "id": 12,
+      "type": "stat",
+      "title": "Стоимость за сутки, ₽",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 15
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= (date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow')\n    AND e.ts < now()\n)\nSELECT now() AS time, round(((coalesce(sum(s.val - s.prev_v), 0) * 7.46))::numeric, 2) AS value\nFROM s\nWHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "currencyRUB"
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "description": "Сегодняшний расход × тариф 7.46 ₽/кВт·ч (сельский, Московская область, одноставочный)."
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Сегодня, кВт·ч",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 15
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= (date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow')\n    AND e.ts < now()\n)\nSELECT now() AS time, round((coalesce(sum(s.val - s.prev_v), 0))::numeric, 2) AS value\nFROM s\nWHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "suffix:kWh"
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "description": "Расход с 00:00 МСК по дельтам счётчика 32/1/59."
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Вчера (к этому часу)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 15
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= ((date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow') - interval '1 day')\n    AND e.ts < now() - interval '1 day'\n)\nSELECT now() AS time, round((coalesce(sum(s.val - s.prev_v), 0))::numeric, 2) AS value\nFROM s\nWHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "suffix:kWh"
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "description": "Расход вчера за тот же интервал, что прошёл с 00:00 сегодня (МСК)."
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Δ к вчера",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 15
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= ((date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow') - interval '1 day')\n    AND e.ts < now()\n), a AS (\n  SELECT\n    sum(s.val - s.prev_v) FILTER (WHERE s.ts >= (date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow')) AS today_kwh,\n    sum(s.val - s.prev_v) FILTER (WHERE s.ts <  now() - interval '1 day') AS yday_kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'\n)\nSELECT now() AS time,\n       round((((today_kwh / nullif(yday_kwh, 0)) - 1) * 100)::numeric, 1) AS value\nFROM a"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "semi-dark-green",
+                "value": null
+              },
+              {
+                "color": "semi-dark-yellow",
+                "value": 0
+              },
+              {
+                "color": "semi-dark-red",
+                "value": 5
+              }
+            ]
+          }
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "description": "Расход сегодня против вчера за тот же интервал, %. Отрицательное — экономнее."
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "Свет включён, шт",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 15
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT now() AS time, count(*) AS value\nFROM current_state cs\nWHERE cs.house_id = 'house'\n  AND replace(cs.ga, '-', '/') LIKE '1/2/%'\n  AND lower(cs.value #>> '{}') IN ('true','t','1')"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          }
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "description": "Сколько статусов света 1/2/* сейчас в положении ON."
+    },
+    {
+      "id": 17,
+      "type": "row",
+      "title": "Свет",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "collapsed": false
+    },
+    {
+      "id": 18,
       "type": "canvas",
       "title": "1 этаж",
       "datasource": {
@@ -520,7 +786,7 @@
         "h": 10,
         "w": 10,
         "x": 0,
-        "y": 15
+        "y": 20
       },
       "targets": [
         {
@@ -1196,7 +1462,7 @@
       "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
-      "id": 13,
+      "id": 19,
       "type": "canvas",
       "title": "2 этаж",
       "datasource": {
@@ -1207,7 +1473,7 @@
         "h": 10,
         "w": 10,
         "x": 10,
-        "y": 15
+        "y": 20
       },
       "targets": [
         {
@@ -1811,7 +2077,7 @@
       "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
-      "id": 14,
+      "id": 20,
       "type": "canvas",
       "title": "Улица",
       "datasource": {
@@ -1822,7 +2088,7 @@
         "h": 10,
         "w": 4,
         "x": 20,
-        "y": 15
+        "y": 20
       },
       "targets": [
         {
@@ -2066,19 +2332,19 @@
       "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
-      "id": 15,
+      "id": 21,
       "type": "row",
       "title": "Тёплые полы",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 25
+        "y": 30
       },
       "collapsed": false
     },
     {
-      "id": 16,
+      "id": 22,
       "type": "stat",
       "title": "Реле зон",
       "datasource": {
@@ -2089,7 +2355,7 @@
         "h": 5,
         "w": 24,
         "x": 0,
-        "y": 26
+        "y": 31
       },
       "targets": [
         {
@@ -2158,19 +2424,19 @@
       "description": "Оранжевая плитка = реле зоны греет. Статусы 1/5/*."
     },
     {
-      "id": 17,
+      "id": 23,
       "type": "row",
       "title": "Температура и влажность в помещениях (воздух 33/1/*)",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 36
       },
       "collapsed": false
     },
     {
-      "id": 18,
+      "id": 24,
       "type": "table",
       "title": "Воздух °C",
       "datasource": {
@@ -2181,7 +2447,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 32
+        "y": 37
       },
       "targets": [
         {
@@ -2194,7 +2460,7 @@
       "description": "Температура воздуха в помещении (Zigbee 33/1/*), не пол."
     },
     {
-      "id": 19,
+      "id": 25,
       "type": "table",
       "title": "Влажность %",
       "datasource": {
@@ -2205,7 +2471,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 32
+        "y": 37
       },
       "targets": [
         {

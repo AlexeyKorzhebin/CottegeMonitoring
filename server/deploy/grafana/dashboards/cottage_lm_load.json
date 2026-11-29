@@ -247,7 +247,7 @@
     },
     {
       "id": 5,
-      "type": "stat",
+      "type": "gauge",
       "title": "load15",
       "datasource": {
         "type": "postgres",
@@ -270,6 +270,8 @@
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
+          "min": 0,
+          "max": 3,
           "color": {
             "mode": "thresholds"
           },
@@ -302,9 +304,9 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value"
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "orientation": "auto"
       },
       "description": "Средняя загрузка за 15 мин (GA 34/1/8). Алерт при >2.0."
     },

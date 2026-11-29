@@ -30,7 +30,7 @@ Timeseries: `spanNulls` = **1 ч** по умолчанию; на **AI-SRV** ис
 | `cottage-lights` | Lights | Colored ON/OFF tiles + 0/1 history by floor |
 | `cottage-batteries` | Batteries | Zigbee battery % table |
 | `cottage-lm-load` | LM Load | loadavg 1/5/15 мин (GA `34/1/6..8`); суточная статистика |
-| `cottage-ai-srv` | AI-SRV | GPU-хост: online, °C, RPM, PWM, serial, защита; GPU/CPU/RAM/диск; последняя авария (`35/1/1`–`19`) |
+| `cottage-ai-srv` | AI-SRV | GPU-хост: online, °C, RPM, PWM, serial, защита; GPU/CPU/RAM/диск; розетка AI-SRV_Switcher on/off `32/6/6` + Вт/А/В/кВт·ч `35/1/20`–`23` (не GPU `35/1/10`); последняя авария (`35/1/1`–`19`) |
 
 URLs (behind nginx):
 
@@ -54,7 +54,7 @@ Kept the curated / high-signal set; dropped raw meter internals and unused stubs
 - **Lights:** status GAs `1/2/*` (instant + history)
 
 - **LM / monitoring:** loadavg `34/1/6` (1м), `34/1/7` (5м), `34/1/8` (15м) — дашборд `cottage-lm-load`, алерт load15 > 2.0
-- **AI-SRV:** GPU-хост `35/1/1`–`35/1/19` — дашборд `cottage-ai-srv` (цвета °C/RPM/PWM; −1 на графиках не прячем; защита GPU 84 °C)
+- **AI-SRV:** GPU-хост `35/1/1`–`35/1/19` — дашборд `cottage-ai-srv` (цвета °C/RPM/PWM; −1 на графиках не прячем; защита GPU 84 °C). Розетка `32/6/6` + `35/1/20`–`23` (мощность розетки ≠ GPU `35/1/10`). История AI-SRV сидит `current_state`, если в `events` ещё нет точек. Live z2m name: `AI-SRV Switcher` (пробел, R-031).
 
 ## Cursor / MCP access (elion)
 
