@@ -1207,7 +1207,9 @@ WHERE d.day >= ($__timeFrom()::timestamptz AT TIME ZONE '{ENERGY_TIMEZONE}')::da
     panels.append(row("Календарные дни · МСК", 9))
     daily = panel_common("Стоимость по дням · по диапазонам", "barchart", 0, 10, 24, 8)
     daily["targets"] = [sql_target("A", f"""
-SELECT to_char(d.day, 'DD.MM.YYYY') AS "Дата МСК",
+SELECT concat_ws(' · ', to_char(d.day, 'DD.MM.YYYY'),
+                 round(d.day_kwh, 2) || ' кВт·ч', round(d.day_rub, 2) || ' ₽',
+                 round(d.day_rub / nullif(d.day_kwh, 0), 2) || ' ₽/кВт·ч') AS "Дата МСК",
        d.day_tier1_rub AS "Диапазон 1", d.day_tier2_rub AS "Диапазон 2",
        d.day_tier3_rub AS "Диапазон 3",
        round(d.day_kwh, 2) AS "Расход",
@@ -1233,7 +1235,7 @@ FROM ({rollup}) AS d {daily_filter} ORDER BY d.day
             {"matcher": {"id": "byName", "options": label},
              "properties": [
                  {"id": "unit", "value": unit},
-                 {"id": "custom.hideFrom", "value": {"viz": True, "legend": True, "tooltip": False}},
+                 {"id": "custom.hideFrom", "value": {"viz": True, "legend": True, "tooltip": True}},
              ]}
             for label, unit in (
                 ("Расход", "suffix: кВт·ч"),
@@ -1244,6 +1246,7 @@ FROM ({rollup}) AS d {daily_filter} ORDER BY d.day
     }
     daily["options"] = {
         "xField": "Дата МСК", "xTickLabelSpacing": 100, "xTickLabelRotation": -35,
+        "xTickLabelMaxLength": 10,
         "stacking": "normal", "groupWidth": 0.75, "showValue": "auto",
         "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
         "tooltip": {"mode": "multi", "sort": "none", "hideZeros": True},
