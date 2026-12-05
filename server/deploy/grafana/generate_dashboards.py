@@ -1316,6 +1316,7 @@ FROM ({month_sql}) AS m""",
         "mode": "markdown",
         "content": (
             "Даты из календаря справа вверху заменяют период графика. "
+            "[Последние 30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now&var-daily_period=29d/d) · "
             "[Этот месяц](/grafana/d/cottage-energy/?from=now/M&to=now&var-daily_period=) · "
             "[12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now&var-daily_period=)"
         ),
@@ -1396,6 +1397,10 @@ CROSS JOIN LATERAL (
                     "3": {"text": "Разность крайних показаний"},
                 }}],
             })
+    daily["fieldConfig"]["overrides"].append({
+        "matcher": {"id": "byType", "options": "time"},
+        "properties": [{"id": "unit", "value": "time:DD.MM.YYYY"}],
+    })
     daily["options"] = {
         "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
         "tooltip": {"mode": "multi", "sort": "none", "hideZeros": True},
@@ -1412,7 +1417,7 @@ FROM ({history_rollup}) AS rollup"""
     monthly_table = table(
         "Месяцы · расход и оценка", 0, 15, 13, 11,
         f"""
-SELECT to_char(month, 'YYYY-MM') AS "Месяц", round(month_kwh, 1) AS "кВт·ч",
+SELECT to_char(month, 'MM.YYYY') AS "Месяц", round(month_kwh, 1) AS "кВт·ч",
        round(month_rub, 2) AS "Оценка ₽",
        round(month_rub / nullif(month_kwh, 0), 2) AS "₽/кВт·ч", status AS "Показания"
 FROM ({monthly}) AS m ORDER BY month DESC

@@ -31,6 +31,13 @@ def test_dashboard_defaults_and_shared_tariff():
     assert period["current"] == {"text": "30 дней", "value": "29d/d", "selected": True}
     daily = next(p for p in electricity["panels"] if p["title"] == "Расход и стоимость по дням")
     assert daily["timeFrom"] == "${daily_period}"
+    controls = next(p for p in electricity["panels"] if p["type"] == "text")
+    assert "[Последние 30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now&var-daily_period=29d/d)" in controls["options"]["content"]
+    assert any(
+        rule["matcher"] == {"id": "byType", "options": "time"}
+        and {"id": "unit", "value": "time:DD.MM.YYYY"} in rule["properties"]
+        for rule in daily["fieldConfig"]["overrides"]
+    )
     assert not overview.get("templating", {}).get("list")
 
 
