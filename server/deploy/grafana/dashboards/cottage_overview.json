@@ -155,7 +155,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "value",
+        "colorMode": "none",
         "graphMode": "area",
         "textMode": "auto"
       },
@@ -199,7 +199,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "value",
+        "colorMode": "none",
         "graphMode": "none",
         "textMode": "value_and_name",
         "orientation": "horizontal"
@@ -234,7 +234,7 @@
           "color": {
             "mode": "thresholds"
           },
-          "unit": "suffix:kWh",
+          "unit": "suffix: кВт·ч",
           "noValue": "нет данных"
         }
       },
@@ -244,7 +244,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "value",
+        "colorMode": "none",
         "graphMode": "area",
         "textMode": "auto"
       },
@@ -278,7 +278,7 @@
           "color": {
             "mode": "thresholds"
           },
-          "unit": "currencyRUB",
+          "unit": "suffix: ₽",
           "noValue": "нет данных"
         }
       },
@@ -288,7 +288,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "value",
+        "colorMode": "none",
         "graphMode": "area",
         "textMode": "auto"
       },
@@ -504,7 +504,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "value",
+        "colorMode": "none",
         "graphMode": "none",
         "textMode": "value"
       },
