@@ -892,7 +892,8 @@
           "sort": "none"
         }
       },
-      "description": "Суточный расход, кВт·ч. Сутки по московскому времени; период — из календаря сверху."
+      "description": "Суточный расход за последние 30 дней. Сутки по московскому времени.",
+      "timeFrom": "30d"
     },
     {
       "id": 21,
@@ -912,8 +913,8 @@
         {
           "refId": "A",
           "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= ((date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') - interval '1 day') AT TIME ZONE 'Europe/Moscow')\n    AND e.ts <  ((date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') + interval '1 day') AT TIME ZONE 'Europe/Moscow')\n), h AS (\n  SELECT date_trunc('hour', s.ts AT TIME ZONE 'Europe/Moscow') AS h_local,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL\n    AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n)\nSELECT (date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') + (h_local - date_trunc('day', h_local))) AT TIME ZONE 'Europe/Moscow' AS time,\n       sum(kwh) FILTER (WHERE h_local >= date_trunc('day', now() AT TIME ZONE 'Europe/Moscow')) AS \"Сегодня\",\n       sum(kwh) FILTER (WHERE h_local <  date_trunc('day', now() AT TIME ZONE 'Europe/Moscow')) AS \"Вчера\"\nFROM h\nGROUP BY 1 ORDER BY 1"
+          "format": "table",
+          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= ((date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') - interval '1 day') AT TIME ZONE 'Europe/Moscow')\n    AND e.ts <  ((date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') + interval '1 day') AT TIME ZONE 'Europe/Moscow')\n), h AS (\n  SELECT date_trunc('hour', s.ts AT TIME ZONE 'Europe/Moscow') AS h_local,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL\n    AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n)\nSELECT to_char(h_local, 'HH24:00') AS \"Час\",\n       sum(kwh) FILTER (WHERE h_local >= date_trunc('day', now() AT TIME ZONE 'Europe/Moscow')) AS \"Сегодня\",\n       sum(kwh) FILTER (WHERE h_local <  date_trunc('day', now() AT TIME ZONE 'Europe/Moscow')) AS \"Вчера\"\nFROM h\nGROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -937,7 +938,7 @@
         "showValue": "never",
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0,
-        "xTickLabelMaxLength": 0,
+        "xTickLabelMaxLength": 24,
         "legend": {
           "showLegend": true,
           "displayMode": "list",
@@ -946,10 +947,9 @@
         "tooltip": {
           "mode": "multi",
           "sort": "none"
-        }
+        },
+        "xField": "Час"
       },
-      "timeFrom": "today",
-      "timeTo": "now+1d/d",
       "description": "Сгруппированные столбики: час сегодня рядом с тем же часом вчера. Ось — все 24 часа: у часов, которых сегодня ещё не было, видна вчерашняя колонка."
     },
     {
@@ -1016,7 +1016,8 @@
           "sort": "none"
         }
       },
-      "description": "Стоимость суток прогрессивно по диапазонам месяца: 7.46 / 8.04 / 10.86 ₽/кВт·ч. Период — из календаря сверху."
+      "description": "Стоимость суток прогрессивно по диапазонам месяца: 7.46 / 8.04 / 10.86 ₽/кВт·ч. Показаны последние 180 дней (включая июль–сентябрь).",
+      "timeFrom": "180d"
     },
     {
       "id": 24,

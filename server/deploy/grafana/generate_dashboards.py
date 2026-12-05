@@ -389,6 +389,7 @@ def grouped_bars(
     description=None,
     time_from=None,
     time_to=None,
+    x_field=None,
 ):
     """Bars side by side per x value (Bar chart panel).
 
@@ -397,7 +398,8 @@ def grouped_bars(
     support"). xField is omitted: barchart picks the first time field.
     """
     p = panel_common(title, "barchart", x, y, w, h)
-    p["targets"] = [sql_target("A", sql)]
+    # Categorical x (string hour) => "table"; "time_series" without a time column is a 400.
+    p["targets"] = [sql_target("A", sql, fmt="table")]
     defaults: dict = {
         "custom": {"fillOpacity": 85, "lineWidth": 1, "gradientMode": "none"},
     }
@@ -414,10 +416,12 @@ def grouped_bars(
         "showValue": "never",
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 0,
-        "xTickLabelMaxLength": 0,
+        "xTickLabelMaxLength": 24,
         "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom"},
         "tooltip": {"mode": "multi", "sort": "none"},
     }
+    if x_field:
+        p["options"]["xField"] = x_field
     if time_from:
         p["timeFrom"] = time_from
     if time_to:
@@ -1629,7 +1633,8 @@ WHERE s.prev_v IS NOT NULL
 GROUP BY 1 ORDER BY 1
 """.strip(),
             unit="suffix:kWh",
-            description="Суточный расход, кВт·ч. Сутки по московскому времени; период — из календаря сверху.",
+            description="Суточный расход за последние 30 дней. Сутки по московскому времени.",
+            time_from="30d",
 
         )
     )
@@ -1659,7 +1664,7 @@ WITH s AS (
     AND s.ts - s.prev_ts <= interval '2 hours'
   GROUP BY 1
 )
-SELECT (date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') + (h_local - date_trunc('day', h_local))) AT TIME ZONE 'Europe/Moscow' AS time,
+SELECT to_char(h_local, 'HH24:00') AS "Час",
        sum(kwh) FILTER (WHERE h_local >= date_trunc('day', now() AT TIME ZONE 'Europe/Moscow')) AS "Сегодня",
        sum(kwh) FILTER (WHERE h_local <  date_trunc('day', now() AT TIME ZONE 'Europe/Moscow')) AS "Вчера"
 FROM h
@@ -1670,8 +1675,7 @@ GROUP BY 1 ORDER BY 1
                 "Сгруппированные столбики: час сегодня рядом с тем же часом вчера. "
                 "Ось — все 24 часа: у часов, которых сегодня ещё не было, видна вчерашняя колонка."
             ),
-            time_from="today",
-            time_to="now+1d/d",
+            x_field="Час",
         )
     )
     y += 9
@@ -1716,8 +1720,10 @@ ORDER BY 1
             unit="currencyRUB",
             description=(
                 "Стоимость суток прогрессивно по диапазонам месяца: "
-                "7.46 / 8.04 / 10.86 ₽/кВт·ч. Период — из календаря сверху."
+                "7.46 / 8.04 / 10.86 ₽/кВт·ч. Показаны последние 180 дней "
+                "(включая июль–сентябрь)."
             ),
+            time_from="180d",
         )
     )
 
