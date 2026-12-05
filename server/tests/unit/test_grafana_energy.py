@@ -88,12 +88,12 @@ ORDER BY day;
     ]
 
 
-def test_selected_hours_keep_monthly_tariff_position_when_grouped_by_month():
+def test_selected_hours_keep_monthly_tariff_position_in_daily_graph():
     command = os.getenv("GRAFANA_TEST_PSQL")
     if not command:
         pytest.skip("Set GRAFANA_TEST_PSQL to run the PostgreSQL fixture")
     generator = load_generator()
-    month = generator.energy_monthly_history_sql("'2026-10-02 06:00+03'", "'2026-10-02 12:00+03'")
+    days = generator.energy_selected_days_sql("'2026-10-02 06:00+03'", "'2026-10-02 12:00+03'")
     # In the selected six hours the counter crosses 3,900 kWh for October.
     sql = f"""
 WITH energy_monthly_samples AS (
@@ -105,15 +105,15 @@ WITH energy_monthly_samples AS (
         ('2026-10-02 12:00+03', 4910), ('2026-10-02 23:58+03', 4930)
     ) sample(ts, kwh)
 )
-SELECT month, month_kwh, round(month_rub, 2),
-       round(tier1_rub, 2), round(tier2_rub, 2), round(tier3_rub, 2)
-FROM ({month}) m;
+SELECT day, day_kwh, round(day_rub, 2),
+       round(day_tier1_rub, 2), round(day_tier2_rub, 2), round(day_tier3_rub, 2)
+FROM ({days}) d;
 """
     result = subprocess.run(
         [*shlex.split(command), "-XAt", "-v", "ON_ERROR_STOP=1"],
         input=sql, text=True, capture_output=True, check=True,
     )
-    assert result.stdout.strip() == "2026-10-01|20|155.00|74.60|80.40|0.00"
+    assert result.stdout.strip() == "2026-10-02|20|155.00|74.60|80.40|0.00"
 
 
 def test_daily_and_monthly_charts_use_unique_calendar_rows_and_share_monthly_data():
@@ -128,7 +128,9 @@ def test_daily_and_monthly_charts_use_unique_calendar_rows_and_share_monthly_dat
         target, = panel["targets"]
         assert target["format"] == "table"
         assert date_format in target["rawSql"]
-        assert "$__timeFrom()" in target["rawSql"] and "$__timeTo()" in target["rawSql"]
+    assert "$__timeFrom()" in daily["targets"][0]["rawSql"] and "$__timeTo()" in daily["targets"][0]["rawSql"]
+    assert "$__time" not in monthly["targets"][0]["rawSql"]
+    assert "${month_period:sqlstring}" in monthly["targets"][0]["rawSql"]
     table = panels["Месяцы · расход и оценка"]
     assert table["targets"][0]["panelId"] == monthly["id"]
     summary = panels["Расход за месяц"]
@@ -136,11 +138,36 @@ def test_daily_and_monthly_charts_use_unique_calendar_rows_and_share_monthly_dat
         assert panels[name]["targets"][0]["panelId"] == summary["id"]
 
 
+def test_local_month_picker_bounds_across_new_year():
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL to run the PostgreSQL fixture")
+    # Capture the boundaries passed to the cache independently of installed tariff data.
+    query = load_generator().energy_monthly_history_sql().replace(
+        "energy_monthly_cached(", "pg_temp.capture_bounds("
+    ).replace("now()", "timestamptz '2027-01-05 10:00+03'")
+    sql = """
+SET TIME ZONE 'Europe/Moscow';
+CREATE FUNCTION pg_temp.capture_bounds(a timestamptz, b timestamptz)
+RETURNS TABLE(first_month date, after_month date) LANGUAGE sql AS 'SELECT a::date, b::date';
+"""
+    for period in ("rolling12", "this_year", "last_year", "2026-09..2026-10", "2026-09..2026-09"):
+        sql += query.replace("${month_period:sqlstring}", f"'{period}'") + ";\n"
+    result = subprocess.run(
+        [*shlex.split(command), "-qXAt", "-v", "ON_ERROR_STOP=1"],
+        input=sql, text=True, capture_output=True, check=True,
+    )
+    assert result.stdout.splitlines() == [
+        "2026-02-01|2027-02-01", "2027-01-01|2027-02-01", "2026-01-01|2027-01-01",
+        "2026-09-01|2026-11-01", "2026-09-01|2026-10-01",
+    ]
+
+
 def test_monthly_cache_query_and_canonical_function_are_in_sync():
     generator = load_generator()
     monthly = generator.energy_monthly_history_sql()
     assert "energy_monthly_cached" in monthly
-    assert "$__timeFrom()" in monthly and "$__timeTo()" in monthly
+    assert "${month_period:sqlstring}" in monthly and "$__time" not in monthly
     assert "energy_monthly_cached" not in generator.energy_current_month_sql()
     assert "energy_monthly_cached" not in generator.energy_rollup_sql()
     sql_path = Path(__file__).resolve().parents[2] / "alembic/sql/energy_monthly_uncached.sql"

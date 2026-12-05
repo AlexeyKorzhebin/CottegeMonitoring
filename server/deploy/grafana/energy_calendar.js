@@ -25,6 +25,7 @@ function tooltip(points) {
     row.textContent = text;
     box.append(row);
   }
+  if (fields['По дату']?.[i]) line(fields['По дату'][i]);
   line('Расход · ' + format(fields['кВт·ч'][i], 'кВт·ч'));
   line('Стоимость · ' + format(fields['Оценка ₽'][i], '₽'));
   for (const tier of tiers) {
@@ -40,10 +41,16 @@ return {
   animation: false,
   backgroundColor: 'transparent',
   color: ['#73BF69', '#F2CC0C', '#F2495C', '#5794F2'],
-  grid: { top: 30, left: 8, right: 10, bottom: 39, containLabel: true },
+  grid: { top: monthly ? (context.panel.chart.getDom().querySelector('[data-energy-month-picker]')?.offsetHeight || 32) + 36 : 30, left: 8, right: 10, bottom: 39, containLabel: true },
   legend: { bottom: 0, data: [...tiers, 'Расход'] },
   tooltip: { trigger: 'axis', confine: true, formatter: tooltip },
-  xAxis: { type: 'category', data: periods, axisLabel: { hideOverlap: true }, axisTick: { alignWithLabel: true } },
+  xAxis: { type: 'category', data: periods, axisLabel: {
+    hideOverlap: true,
+    formatter: (period, i) => {
+      const until = fields['По дату']?.[indices[i]];
+      return until ? period + '\n' + until : period;
+    },
+  }, axisTick: { alignWithLabel: true } },
   yAxis: [
     { type: 'value', name: '₽', min: 0 },
     { type: 'value', name: 'кВт·ч', min: 0, splitLine: { show: false } },

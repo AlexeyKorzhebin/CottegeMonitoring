@@ -1003,39 +1003,29 @@ $function$;
 """
 
 
-def energy_monthly_history_sql(start="$__timeFrom()", stop="$__timeTo()"):
-    """Use cached totals for whole months and the selected days for both edges."""
-    zone = ENERGY_TIMEZONE
-    days = energy_selected_days_sql("period_slice.lo", "period_slice.hi")
+def energy_monthly_history_sql():
+    """Read complete billing months selected by the monthly chart's local picker."""
     return f"""
-WITH selection AS (
-    SELECT ({start})::timestamptz AS lo, least(({stop})::timestamptz, now()) AS hi
-), month_slices AS MATERIALIZED (
-    SELECT m::date AS month,
-           greatest(s.lo, m AT TIME ZONE '{zone}') AS lo,
-           least(s.hi, (m + interval '1 month') AT TIME ZONE '{zone}') AS hi,
-           s.lo <= m AT TIME ZONE '{zone}'
-               AND s.hi >= (m + interval '1 month') AT TIME ZONE '{zone}' AS whole
-    FROM selection s CROSS JOIN LATERAL generate_series(
-        date_trunc('month', s.lo AT TIME ZONE '{zone}'),
-        date_trunc('month', (s.hi - interval '1 microsecond') AT TIME ZONE '{zone}'),
-        interval '1 month'
-    ) m WHERE s.lo < s.hi
-), selected_totals AS (
-    SELECT c.month, c.month_kwh, c.month_rub, c.tier1_rub, c.tier2_rub, c.tier3_rub, c.status
-    FROM month_slices s CROSS JOIN LATERAL energy_monthly_cached(s.lo, s.hi) c
-    WHERE s.whole
-    UNION ALL
-    SELECT period_slice.month, sum(d.day_kwh), sum(d.day_rub),
-           sum(d.day_tier1_rub), sum(d.day_tier2_rub), sum(d.day_tier3_rub),
-           CASE WHEN count(d.day_kwh) = 0 THEN 'Нет данных'
-                WHEN count(d.day_kwh) < count(*) THEN
-                    format('Неполные показания · %s из %s дней', count(d.day_kwh), count(*))
-                ELSE 'За выбранный период' END
-    FROM month_slices period_slice CROSS JOIN LATERAL ({days}) d
-    WHERE NOT period_slice.whole GROUP BY period_slice.month
+WITH requested AS (
+    SELECT ${{month_period:sqlstring}}::text AS period,
+           date_trunc('month', now() AT TIME ZONE '{ENERGY_TIMEZONE}') AS this_month
+), parsed AS (
+    SELECT *, regexp_match(period,
+        '^([1-9][0-9]{{3}}-(?:0[1-9]|1[0-2]))[.][.]([1-9][0-9]{{3}}-(?:0[1-9]|1[0-2]))$') AS months
+    FROM requested
+), bounds AS (
+    SELECT CASE WHEN period = 'this_year' THEN date_trunc('year', this_month)
+                WHEN period = 'last_year' THEN date_trunc('year', this_month) - interval '1 year'
+                WHEN months[1] <= months[2] THEN (months[1] || '-01')::date
+                ELSE this_month - interval '11 months' END AS first_month,
+           CASE WHEN period = 'last_year' THEN date_trunc('year', this_month)
+                WHEN months[1] <= months[2] THEN (months[2] || '-01')::date + interval '1 month'
+                ELSE this_month + interval '1 month' END AS after_month
+    FROM parsed
 )
-SELECT *, month_rub / nullif(month_kwh, 0) AS average_rate FROM selected_totals
+SELECT m.* FROM bounds b CROSS JOIN LATERAL energy_monthly_cached(
+    b.first_month AT TIME ZONE '{ENERGY_TIMEZONE}', b.after_month AT TIME ZONE '{ENERGY_TIMEZONE}'
+) m
 """.strip()
 
 
@@ -1525,14 +1515,18 @@ ORDER BY d.day"""
     monthly_sql = f"""
 SELECT to_char(m.month, 'MM.YYYY') AS "Месяц", month_kwh AS "кВт·ч", round(month_rub, 2) AS "Оценка ₽",
        average_rate AS "₽/кВт·ч", status AS "Показания", m.month IN ({changes}) AS "Смена тарифа",
+       CASE WHEN m.month = date_trunc('month', now() AT TIME ZONE '{ENERGY_TIMEZONE}')::date
+            THEN 'по ' || to_char(now() AT TIME ZONE '{ENERGY_TIMEZONE}', 'DD.MM') END AS "По дату",
        tier1_rub AS "Диапазон 1", tier2_rub AS "Диапазон 2", tier3_rub AS "Диапазон 3"
 FROM ({energy_monthly_history_sql()}) m ORDER BY m.month DESC"""
     month_panel_id = len(panels) + 1
     month_chart = calendar_chart(
         "Расход и стоимость по месяцам", 15, monthly_sql,
-        "Расход и стоимость за выбранный период, сгруппированные по календарным месяцам МСК. "
-        "Для неполного месяца при пропусках в подсказке указано число дней с показаниями.",
+        "Период над графиком задаёт месяцы для графика и таблицы. "
+        "Каждый закрытый месяц показан целиком, текущий — по сегодня по МСК.",
     )
+    month_picker = Path(__file__).with_name("energy_month_picker.js").read_text(encoding="utf-8")
+    month_chart["options"]["getOption"] = month_picker + "\n" + month_chart["options"]["getOption"]
     panels.append(month_chart)
     monthly_table = table(
         "Месяцы · расход и оценка", 0, 24, 13, 11, None,
@@ -1705,6 +1699,11 @@ FROM current_state cs WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'""",
     )
     result["timezone"] = ENERGY_TIMEZONE
     result["time"] = {"from": "now-29d/d", "to": "now"}
+    result["templating"] = {"list": [{
+        "name": "month_period", "label": "Период по месяцам", "type": "textbox", "hide": 2,
+        "query": "rolling12", "current": {"text": "rolling12", "value": "rolling12"},
+        "options": [], "skipUrlSync": False,
+    }]}
     # Use the native picker, including in single-panel view. The rounded
     # presets include today; the rolling presets below keep their usual span.
     result["timepicker"] = {"quick_ranges": [
