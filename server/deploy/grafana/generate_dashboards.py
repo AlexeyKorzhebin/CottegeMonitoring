@@ -1035,10 +1035,11 @@ ORDER BY 1
 
     panels.append(row("Свет", y))
     y += 1
-    panels.append(light_tiles("1 этаж", 0, y, 10, 10, LIGHTS_1F, cols=3))
-    panels.append(light_tiles("2 этаж", 10, y, 10, 10, LIGHTS_2F, cols=3))
-    panels.append(light_tiles("Улица", 20, y, 4, 10, LIGHTS_OUT, cols=1))
-    y += 10
+    light_height = 12
+    panels.append(light_tiles("1 этаж", 0, y, 10, light_height, LIGHTS_1F, cols=3))
+    panels.append(light_tiles("2 этаж", 10, y, 10, light_height, LIGHTS_2F, cols=3))
+    panels.append(light_tiles("Улица", 20, y, 4, light_height, LIGHTS_OUT, cols=1))
+    y += light_height
 
     panels.append(row("Тёплые полы", y))
     y += 1
