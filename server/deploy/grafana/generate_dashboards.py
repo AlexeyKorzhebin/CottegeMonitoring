@@ -655,12 +655,25 @@ def table(title, x, y, w, h, sql, description=None, field_config=None):
 def supplier_meter(y):
     panel = table(
         "Показание для передачи поставщику", 0, y, 24, 4,
-        f'''SELECT value::text AS "Показание, кВт·ч" FROM ({METER_SQL}) AS reading''',
+        f'''SELECT coalesce(value::text, 'Нет показаний') AS "Показание, кВт·ч",
+       json_build_object(
+           'color', CASE
+               WHEN value >= 0 AND time BETWEEN now() - interval '1 hour' AND now()
+               THEN '#73BF69' ELSE '#F2495C' END,
+           'fontSize', '24px', 'fontWeight', '650'
+       )::text AS style
+FROM (SELECT 1) AS source LEFT JOIN ({METER_SQL}) AS reading ON true''',
         description=(
-            "Накопительное показание счётчика 32/1/59. Наведите на число и откройте "
-            "просмотр ячейки, чтобы скопировать значение с двумя знаками."
+            "Накопительное показание счётчика 32/1/59. Зелёное — получено в течение часа. "
+            "Красное — устарело или отсутствует. Значение можно скопировать через просмотр ячейки."
         ),
-        field_config={"defaults": {"custom": {"inspect": True, "align": "left"}}},
+        field_config={
+            "defaults": {"custom": {"inspect": True, "align": "left", "styleField": "style"}},
+            "overrides": [{
+                "matcher": {"id": "byName", "options": "style"},
+                "properties": [{"id": "custom.hidden", "value": True}],
+            }],
+        },
     )
     panel["options"] = {"showHeader": True, "cellHeight": "lg"}
     return panel

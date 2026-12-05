@@ -101,5 +101,31 @@ def test_dashboards_show_the_same_copyable_meter_reading_at_the_top():
         assert meter["fieldConfig"]["defaults"]["custom"]["inspect"]
         target, = meter["targets"]
         sql = target["rawSql"]
-        assert "SELECT value::text" in sql and "32/1/59" in sql
+        assert "value::text" in sql and "32/1/59" in sql
         assert "Обновлено" not in sql and "$__time" not in sql
+
+
+def test_meter_preserves_copy_text_and_distinguishes_stale_readings():
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL to run the PostgreSQL fixture")
+    query = load_generator().supplier_meter(2)["targets"][0]["rawSql"]
+    inputs = ["interval '59 minutes'", "interval '61 minutes'", "NULL::interval"]
+    fixture = """
+WITH current_state AS (
+    SELECT 'house' AS house_id, '32-1-59' AS ga, to_jsonb(71580.4) AS value,
+           now() - {age} AS ts WHERE {age} IS NOT NULL
+)
+"""
+    sql = "\n".join(fixture.format(age=age) + f"""
+SELECT "Показание, кВт·ч", style::jsonb->>'color' FROM ({query}) AS result;
+""" for age in inputs)
+    result = subprocess.run(
+        [*shlex.split(command), "-XAt", "-v", "ON_ERROR_STOP=1"],
+        input=sql, text=True, capture_output=True, check=True,
+    )
+    assert result.stdout.splitlines() == [
+        "71580.40|#73BF69",
+        "71580.40|#F2495C",
+        "Нет показаний|#F2495C",
+    ]

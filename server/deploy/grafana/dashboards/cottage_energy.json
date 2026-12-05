@@ -142,17 +142,32 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT value::text AS \"Показание, кВт·ч\" FROM (SELECT cs.ts AS time,\n  round((cs.value #>> '{}')::double precision::numeric, 2) AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/59') AS reading"
+          "rawSql": "SELECT coalesce(value::text, 'Нет показаний') AS \"Показание, кВт·ч\",\n       json_build_object(\n           'color', CASE\n               WHEN value >= 0 AND time BETWEEN now() - interval '1 hour' AND now()\n               THEN '#73BF69' ELSE '#F2495C' END,\n           'fontSize', '24px', 'fontWeight', '650'\n       )::text AS style\nFROM (SELECT 1) AS source LEFT JOIN (SELECT cs.ts AS time,\n  round((cs.value #>> '{}')::double precision::numeric, 2) AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/59') AS reading ON true"
         }
       ],
-      "description": "Накопительное показание счётчика 32/1/59. Наведите на число и откройте просмотр ячейки, чтобы скопировать значение с двумя знаками.",
+      "description": "Накопительное показание счётчика 32/1/59. Зелёное — получено в течение часа. Красное — устарело или отсутствует. Значение можно скопировать через просмотр ячейки.",
       "fieldConfig": {
         "defaults": {
           "custom": {
             "inspect": true,
-            "align": "left"
+            "align": "left",
+            "styleField": "style"
           }
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "style"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showHeader": true,
