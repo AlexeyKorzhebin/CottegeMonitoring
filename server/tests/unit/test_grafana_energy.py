@@ -21,7 +21,10 @@ def test_dashboard_defaults_and_shared_tariff():
     generator = load_generator()
     electricity = generator.energy()
     overview = generator.overview()
-    assert electricity["time"]["from"] == "now/M"
+    assert electricity["time"]["from"] == "now-29d/d"
+    assert not next(
+        link["keepTime"] for link in overview["links"] if link.get("title") == "Electricity"
+    )
     assert electricity["timezone"] == overview["timezone"] == "Europe/Moscow"
     assert not any(dash.get("templating", {}).get("list") for dash in (electricity, overview))
 
@@ -74,19 +77,29 @@ WHERE day = date '2026-10-02';
 
 def test_daily_dates_and_month_history_use_their_own_granularity():
     panels = {panel["title"]: panel for panel in load_generator().energy()["panels"]}
-    for title in ("Расход по дням", "Оценка стоимости по дням"):
-        assert panels[title]["type"] == "barchart"
-        assert panels[title]["options"]["xField"] == "Дата МСК"
-        assert panels[title]["targets"][0]["format"] == "table"
+    daily = panels["Расход и стоимость по дням"]
+    assert daily["type"] == "barchart"
+    assert daily["options"]["xField"] == "Дата МСК"
+    assert daily["options"]["tooltip"]["mode"] == "multi"
+    target, = daily["targets"]
+    assert target["format"] == "table"
+    sql = target["rawSql"]
+    assert "day_kwh" in sql and "day_rub" in sql
+    assert "$__timeFrom()" in sql and "$__timeTo()" in sql
+    assert "Оценка стоимости по дням" not in panels
     for title in ("Расход по диапазонам", "Месяцы · расход и оценка"):
         sql = panels[title]["targets"][0]["rawSql"]
         assert "$__timeFrom()" not in sql
         assert "interval '11 months'" in sql
 
 
-def test_overview_stat_selects_the_text_meter_timestamp():
-    overview = load_generator().overview()
-    timestamp = next(panel for panel in overview["panels"] if panel.get("description", "").startswith(
-        "Время последнего полученного показания"
-    ))
-    assert timestamp["options"]["reduceOptions"]["fields"] == "/^value$/"
+def test_dashboards_show_the_same_copyable_meter_reading_at_the_top():
+    generator = load_generator()
+    for dashboard in (generator.overview(), generator.energy()):
+        meter = dashboard["panels"][1]
+        assert meter["title"] == "Показание для передачи поставщику"
+        assert meter["fieldConfig"]["defaults"]["custom"]["inspect"]
+        target, = meter["targets"]
+        sql = target["rawSql"]
+        assert "SELECT value::text" in sql and "32/1/59" in sql
+        assert "Обновлено" not in sql and "$__time" not in sql

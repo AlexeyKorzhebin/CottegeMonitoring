@@ -33,7 +33,7 @@
       "type": "link",
       "url": "/grafana/d/cottage-energy/",
       "icon": "bolt",
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false
     },
     {
@@ -108,18 +108,54 @@
     },
     {
       "id": 2,
+      "type": "table",
+      "title": "Показание для передачи поставщику",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 2
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT value::text AS \"Показание, кВт·ч\" FROM (SELECT cs.ts AS time,\n  round((cs.value #>> '{}')::double precision::numeric, 2) AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/59') AS reading"
+        }
+      ],
+      "description": "Накопительное показание счётчика 32/1/59. Наведите на число и откройте просмотр ячейки, чтобы скопировать значение с двумя знаками.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "inspect": true,
+            "align": "left"
+          }
+        }
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "lg"
+      }
+    },
+    {
+      "id": 3,
       "type": "row",
       "title": "Электроэнергия",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 6
       },
       "collapsed": false
     },
     {
-      "id": 3,
+      "id": 4,
       "type": "stat",
       "title": "Мощность",
       "datasource": {
@@ -130,7 +166,7 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 3
+        "y": 7
       },
       "targets": [
         {
@@ -162,7 +198,7 @@
       "description": "Активная мощность дома сейчас."
     },
     {
-      "id": 4,
+      "id": 5,
       "type": "stat",
       "title": "Расход сегодня",
       "datasource": {
@@ -173,7 +209,7 @@
         "h": 4,
         "w": 8,
         "x": 4,
-        "y": 3
+        "y": 7
       },
       "targets": [
         {
@@ -207,7 +243,7 @@
       "description": "Сегодня и вчера от полуночи до одного и того же времени по МСК."
     },
     {
-      "id": 5,
+      "id": 6,
       "type": "stat",
       "title": "С начала месяца",
       "datasource": {
@@ -218,7 +254,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 3
+        "y": 7
       },
       "targets": [
         {
@@ -251,7 +287,7 @@
       "description": "Потребление с начала месяца по московскому времени."
     },
     {
-      "id": 6,
+      "id": 7,
       "type": "stat",
       "title": "Оценка за месяц",
       "datasource": {
@@ -262,7 +298,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 3
+        "y": 7
       },
       "targets": [
         {
@@ -295,19 +331,19 @@
       "description": "Оценка стоимости потребления с начала месяца по действующим тарифным ступеням."
     },
     {
-      "id": 7,
+      "id": 8,
       "type": "row",
-      "title": "Дом и показания",
+      "title": "Дом",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 7
+        "y": 11
       },
       "collapsed": false
     },
     {
-      "id": 8,
+      "id": 9,
       "type": "stat",
       "title": "Дом",
       "datasource": {
@@ -316,9 +352,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 3,
+        "w": 6,
         "x": 0,
-        "y": 8
+        "y": 12
       },
       "targets": [
         {
@@ -366,7 +402,7 @@
       "description": "ON, только если контроллер online и last_seen не старше 3 минут."
     },
     {
-      "id": 9,
+      "id": 10,
       "type": "stat",
       "title": "Авто ТП",
       "datasource": {
@@ -375,9 +411,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 3,
-        "y": 8
+        "w": 6,
+        "x": 6,
+        "y": 12
       },
       "targets": [
         {
@@ -425,7 +461,7 @@
       "description": "GA 1/7/1 — автобалансировка тёплых полов."
     },
     {
-      "id": 10,
+      "id": 11,
       "type": "stat",
       "title": "Улица",
       "datasource": {
@@ -434,9 +470,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 3,
-        "x": 7,
-        "y": 8
+        "w": 6,
+        "x": 12,
+        "y": 12
       },
       "targets": [
         {
@@ -467,94 +503,7 @@
       }
     },
     {
-      "id": 11,
-      "type": "stat",
-      "title": "Счётчик",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 5,
-        "x": 10,
-        "y": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT cs.ts AS time,\n  round((cs.value #>> '{}')::double precision::numeric, 2) AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/59'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "color": {
-            "mode": "thresholds"
-          },
-          "unit": "suffix: кВт·ч"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "none",
-        "graphMode": "none",
-        "textMode": "value"
-      },
-      "description": "GA 32/1/59 energy_meter — consumption Total. Показания счётчика для ЖКХ, кВт·ч с точностью до 0.01."
-    },
-    {
       "id": 12,
-      "type": "stat",
-      "title": "Обновлён · МСК",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 5,
-        "x": 15,
-        "y": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT to_char(cs.ts AT TIME ZONE 'Europe/Moscow', 'DD.MM HH24:MI') AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/59'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 1,
-          "color": {
-            "mode": "thresholds"
-          },
-          "noValue": "нет данных"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^value$/"
-        },
-        "colorMode": "none",
-        "graphMode": "none",
-        "textMode": "value"
-      },
-      "description": "Время последнего полученного показания счётчика 32/1/59."
-    },
-    {
-      "id": 13,
       "type": "stat",
       "title": "Свет включён",
       "datasource": {
@@ -563,9 +512,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 20,
-        "y": 8
+        "w": 6,
+        "x": 18,
+        "y": 12
       },
       "targets": [
         {
@@ -597,7 +546,7 @@
       "description": "Сколько статусов света 1/2/* сейчас в положении ON."
     },
     {
-      "id": 14,
+      "id": 13,
       "type": "timeseries",
       "title": "Мощность (Total P)",
       "datasource": {
@@ -608,7 +557,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 12
+        "y": 16
       },
       "targets": [
         {
@@ -643,19 +592,19 @@
       "description": "Активная мощность дома во времени."
     },
     {
-      "id": 15,
+      "id": 14,
       "type": "row",
       "title": "Свет",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 19
+        "y": 23
       },
       "collapsed": false
     },
     {
-      "id": 16,
+      "id": 15,
       "type": "canvas",
       "title": "1 этаж",
       "datasource": {
@@ -666,7 +615,7 @@
         "h": 12,
         "w": 10,
         "x": 0,
-        "y": 20
+        "y": 24
       },
       "targets": [
         {
@@ -1342,7 +1291,7 @@
       "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
-      "id": 17,
+      "id": 16,
       "type": "canvas",
       "title": "2 этаж",
       "datasource": {
@@ -1353,7 +1302,7 @@
         "h": 12,
         "w": 10,
         "x": 10,
-        "y": 20
+        "y": 24
       },
       "targets": [
         {
@@ -1957,7 +1906,7 @@
       "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
-      "id": 18,
+      "id": 17,
       "type": "canvas",
       "title": "Улица",
       "datasource": {
@@ -1968,7 +1917,7 @@
         "h": 12,
         "w": 4,
         "x": 20,
-        "y": 20
+        "y": 24
       },
       "targets": [
         {
@@ -2212,19 +2161,19 @@
       "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
-      "id": 19,
+      "id": 18,
       "type": "row",
       "title": "Тёплые полы",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 32
+        "y": 36
       },
       "collapsed": false
     },
     {
-      "id": 20,
+      "id": 19,
       "type": "stat",
       "title": "Реле зон",
       "datasource": {
@@ -2235,7 +2184,7 @@
         "h": 5,
         "w": 24,
         "x": 0,
-        "y": 33
+        "y": 37
       },
       "targets": [
         {
@@ -2304,19 +2253,19 @@
       "description": "Оранжевая плитка = реле зоны греет. Статусы 1/5/*."
     },
     {
-      "id": 21,
+      "id": 20,
       "type": "row",
       "title": "Температура и влажность в помещениях (воздух 33/1/*)",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 42
       },
       "collapsed": false
     },
     {
-      "id": 22,
+      "id": 21,
       "type": "table",
       "title": "Воздух °C",
       "datasource": {
@@ -2327,7 +2276,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 39
+        "y": 43
       },
       "targets": [
         {
@@ -2340,7 +2289,7 @@
       "description": "Температура воздуха в помещении (Zigbee 33/1/*), не пол."
     },
     {
-      "id": 23,
+      "id": 22,
       "type": "table",
       "title": "Влажность %",
       "datasource": {
@@ -2351,7 +2300,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 39
+        "y": 43
       },
       "targets": [
         {

@@ -652,21 +652,18 @@ def table(title, x, y, w, h, sql, description=None, field_config=None):
     return p
 
 
-def meter_stat(title, x, y, w, h):
-    """Counter for utilities: e.g. 67126.65 kWh (never auto-scale to MWh)."""
-    return stat(
-        title,
-        x,
-        y,
-        w,
-        h,
-        METER_SQL,
-        unit="suffix:kWh",
-        decimals=2,
-        graph_mode="none",
-        text_mode="value",
-        description=METER_DESC,
+def supplier_meter(y):
+    panel = table(
+        "Показание для передачи поставщику", 0, y, 24, 4,
+        f'''SELECT value::text AS "Показание, кВт·ч" FROM ({METER_SQL}) AS reading''',
+        description=(
+            "Накопительное показание счётчика 32/1/59. Наведите на число и откройте "
+            "просмотр ячейки, чтобы скопировать значение с двумя знаками."
+        ),
+        field_config={"defaults": {"custom": {"inspect": True, "align": "left"}}},
     )
+    panel["options"] = {"showHeader": True, "cellHeight": "lg"}
+    return panel
 
 
 def row(title, y):
@@ -696,7 +693,12 @@ def dashboard(title: str, uid: str, panels: list, tags: list[str], refresh="30s"
         "refresh": refresh,
         "time": {"from": "now-24h", "to": "now"},
         "annotations": {"list": []},
-        "links": DASH_LINKS,
+        "links": [
+            {**link, "keepTime": False}
+            if uid in {"cottage-overview", "cottage-energy"} and link["title"] == "Electricity"
+            else link
+            for link in DASH_LINKS
+        ],
         "panels": panels,
     }
 
@@ -928,6 +930,8 @@ def overview():
     y = 0
     panels.append(nav_panel(y))
     y += 2
+    panels.append(supplier_meter(y))
+    y += 4
     panels.append(row("Электроэнергия", y))
     y += 1
     panels.append(stat(
@@ -961,10 +965,10 @@ FROM ({energy_current_day_sql()}) AS totals''',
         description="Оценка стоимости потребления с начала месяца по действующим тарифным ступеням.",
     ))
     y += 4
-    panels.append(row("Дом и показания", y))
+    panels.append(row("Дом", y))
     y += 1
     panels.append(on_off_stat(
-        "Дом", 0, y, 3, 4,
+        "Дом", 0, y, 6, 4,
         """SELECT now() AS time,
   CASE WHEN online_status = 'online' AND last_seen > now() - interval '3 minutes'
   THEN 1 ELSE 0 END AS value
@@ -972,34 +976,21 @@ FROM houses WHERE house_id = 'house'""".strip(),
         description="ON, только если контроллер online и last_seen не старше 3 минут.",
     ))
     panels.append(on_off_stat(
-        "Авто ТП", 3, y, 4, 4,
+        "Авто ТП", 6, y, 6, 4,
         f"""SELECT cs.ts AS time, {CS_BOOL} AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '1/7/1'""".strip(),
         description="GA 1/7/1 — автобалансировка тёплых полов.",
     ))
     panels.append(stat(
-        "Улица", 7, y, 3, 4,
+        "Улица", 12, y, 6, 4,
         f"""SELECT cs.ts AS time, {CS_NUM} AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/5/1'""".strip(),
         unit="celsius", decimals=1, color_mode="none",
     ))
-    meter = meter_stat("Счётчик", 10, y, 5, 4)
-    meter["options"]["colorMode"] = "none"
-    meter["fieldConfig"]["defaults"]["unit"] = "suffix: кВт·ч"
-    panels.append(meter)
     panels.append(stat(
-        "Обновлён · МСК", 15, y, 5, 4,
-        f"""SELECT to_char(cs.ts AT TIME ZONE '{ENERGY_TIMEZONE}', 'DD.MM HH24:MI') AS value
-FROM current_state cs
-WHERE cs.house_id = 'house' AND {CS_JOIN} = '{METER_TOTAL_GA}'""".strip(),
-        graph_mode="none", text_mode="value", color_mode="none",
-        no_value="нет данных", reduce_fields="/^value$/",
-        description="Время последнего полученного показания счётчика 32/1/59.",
-    ))
-    panels.append(stat(
-        "Свет включён", 20, y, 4, 4,
+        "Свет включён", 18, y, 6, 4,
         f"""SELECT now() AS time, count(*) AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} LIKE '1/2/%'
@@ -1168,6 +1159,7 @@ FROM ({month_sql}) AS m""",
     controls["options"] = {
         "mode": "markdown",
         "content": (
+            "[30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now) · "
             "[Текущий месяц](/grafana/d/cottage-energy/?from=now/M&to=now) · "
             "[Последние 12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now) · "
             f"[История ставок и порогов · № 396-Р]({ENERGY_TARIFF_SOURCE})"
@@ -1181,35 +1173,50 @@ WHERE d.day >= ($__timeFrom()::timestamptz AT TIME ZONE '{ENERGY_TIMEZONE}')::da
   AND d.day <= (($__timeTo()::timestamptz - interval '1 microsecond')
                AT TIME ZONE '{ENERGY_TIMEZONE}')::date
 """
-    daily = (
-        ("Расход по дням", "day_kwh", "кВт·ч", "suffix: кВт·ч", "blue"),
-        ("Оценка стоимости по дням", "day_rub", "₽", "currencyRUB", "green"),
-    )
     panels.append(row("Календарные дни · МСК", 9))
-    for index, (title, field, label, unit, color) in enumerate(daily):
-        panel = panel_common(title, "barchart", index * 12, 10, 12, 8)
-        panel["targets"] = [sql_target("A", f"""
+    daily = panel_common("Расход и стоимость по дням", "barchart", 0, 10, 24, 8)
+    daily["targets"] = [sql_target("A", f"""
 SELECT to_char(d.day, 'DD.MM.YYYY') AS "Дата МСК",
-       round(d.{field}, 2) AS "{label}"
+       round(d.day_kwh, 2) AS "Расход",
+       round(d.day_rub, 2) AS "Стоимость",
+       round(d.day_rub / nullif(d.day_kwh, 0), 2) AS "Средняя ставка"
 FROM ({rollup}) AS d {daily_filter} ORDER BY d.day
 """.strip(), fmt="table")]
-        panel["description"] = (
-            "Выбранный интервал определяет даты. Каждый столбик показывает календарные сутки по МСК. "
-            "Сегодня — расход по текущее время. Пропуск означает неполные показания или скачок счётчика."
-        )
-        if field == "day_rub":
-            panel["description"] += " Ставка зависит от расхода с начала месяца."
-        panel["fieldConfig"] = {"defaults": {
-            "min": 0, "unit": unit, "decimals": 2,
-            "color": {"mode": "fixed", "fixedColor": color},
-        }}
-        panel["options"] = {
-            "xField": "Дата МСК", "xTickLabelSpacing": 200, "groupWidth": 0.55,
-            "showValue": "never",
-            "legend": {"showLegend": False},
-            "tooltip": {"mode": "single"},
-        }
-        panels.append(panel)
+    daily["description"] = (
+        "Календарные сутки по МСК. Синий — расход по левой шкале, оранжевый — оценка стоимости "
+        "по правой. Наведите на дату для точных значений и средней ставки. Сегодня данные по текущее время. "
+        "При неполных показаниях остаётся пропуск."
+    )
+    daily["fieldConfig"] = {
+        "defaults": {"min": 0, "decimals": 2},
+        "overrides": [
+            {"matcher": {"id": "byName", "options": label},
+             "properties": [
+                 {"id": "unit", "value": unit},
+                 {"id": "color", "value": {"mode": "fixed", "fixedColor": color}},
+                 {"id": "custom.axisPlacement", "value": axis},
+                 {"id": "custom.axisLabel", "value": axis_label},
+                 {"id": "custom.axisColorMode", "value": "series"},
+             ]}
+            for label, unit, color, axis, axis_label in (
+                ("Расход", "suffix: кВт·ч", "blue", "left", "кВт·ч"),
+                ("Стоимость", "suffix: ₽", "orange", "right", "₽"),
+            )
+        ] + [
+            {"matcher": {"id": "byName", "options": "Средняя ставка"},
+             "properties": [
+                 {"id": "unit", "value": "suffix: ₽/кВт·ч"},
+                 {"id": "custom.hideFrom", "value": {"viz": True, "legend": True, "tooltip": False}},
+             ]},
+        ],
+    }
+    daily["options"] = {
+        "xField": "Дата МСК", "xTickLabelSpacing": 100, "xTickLabelRotation": -35,
+        "stacking": "none", "groupWidth": 0.8, "showValue": "auto",
+        "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
+        "tooltip": {"mode": "multi", "sort": "none"},
+    }
+    panels.append(daily)
 
     panels.append(row("История · 12 месяцев", 18))
     stop = "LEAST($__timeTo()::timestamptz, now())"
@@ -1411,12 +1418,16 @@ GROUP BY 1 ORDER BY 1
     )
     y += 7
 
+    for panel in panels[1:]:
+        panel["gridPos"]["y"] += 4
+    panels.insert(1, supplier_meter(2))
+
     result = dashboard(
         "Cottage — Electricity", "cottage-energy", panels, ["cottage", "energy", "electricity"],
         refresh="1m",
     )
     result["timezone"] = ENERGY_TIMEZONE
-    result["time"] = {"from": "now/M", "to": "now"}
+    result["time"] = {"from": "now-29d/d", "to": "now"}
     result["annotations"]["list"].append({
         "name": "Изменение сельского тарифа",
         "enable": True, "iconColor": "orange",
