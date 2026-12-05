@@ -813,7 +813,7 @@ def energy_charge_sql(kwh):
 
 
 def energy_rollup_sql(start="$__timeFrom()", stop="$__timeTo()",
-                      source="events", house="'house'"):
+                      source="events", house="'house'", include_cumulative=False):
     """Compute full monthly totals and the daily change in cumulative charges.
 
     Start at the first intersecting Moscow month. The caller applies the visible
@@ -950,7 +950,7 @@ samples AS (
                 THEN kwh END AS day_kwh
     FROM totals t LEFT JOIN adjustments a USING (day)
 )
-SELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,
+SELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,{" cumulative_kwh," if include_cumulative else ""}
        coalesce(source, CASE WHEN correction AND day_kwh IS NOT NULL THEN 3 END) AS day_source,
        CASE WHEN day_kwh IS NOT NULL THEN
            ({energy_charge_sql("cumulative_kwh")}) - ({energy_charge_sql("cumulative_kwh - day_kwh")})
@@ -1004,8 +1004,136 @@ $function$;
 
 
 def energy_monthly_history_sql(start="$__timeFrom()", stop="$__timeTo()"):
-    """Return cached closed Moscow months and the live current month."""
-    return f"SELECT * FROM energy_monthly_cached(({start})::timestamptz, ({stop})::timestamptz) ORDER BY month"
+    """Use cached totals for whole months and the selected days for both edges."""
+    zone = ENERGY_TIMEZONE
+    days = energy_selected_days_sql("period_slice.lo", "period_slice.hi")
+    return f"""
+WITH selection AS (
+    SELECT ({start})::timestamptz AS lo, least(({stop})::timestamptz, now()) AS hi
+), month_slices AS MATERIALIZED (
+    SELECT m::date AS month,
+           greatest(s.lo, m AT TIME ZONE '{zone}') AS lo,
+           least(s.hi, (m + interval '1 month') AT TIME ZONE '{zone}') AS hi,
+           s.lo <= m AT TIME ZONE '{zone}'
+               AND s.hi >= (m + interval '1 month') AT TIME ZONE '{zone}' AS whole
+    FROM selection s CROSS JOIN LATERAL generate_series(
+        date_trunc('month', s.lo AT TIME ZONE '{zone}'),
+        date_trunc('month', (s.hi - interval '1 microsecond') AT TIME ZONE '{zone}'),
+        interval '1 month'
+    ) m WHERE s.lo < s.hi
+), selected_totals AS (
+    SELECT c.month, c.month_kwh, c.month_rub, c.tier1_rub, c.tier2_rub, c.tier3_rub, c.status
+    FROM month_slices s CROSS JOIN LATERAL energy_monthly_cached(s.lo, s.hi) c
+    WHERE s.whole
+    UNION ALL
+    SELECT period_slice.month, sum(d.day_kwh), sum(d.day_rub),
+           sum(d.day_tier1_rub), sum(d.day_tier2_rub), sum(d.day_tier3_rub),
+           CASE WHEN count(d.day_kwh) = 0 THEN 'Нет данных'
+                WHEN count(d.day_kwh) < count(*) THEN
+                    format('Неполные показания · %s из %s дней', count(d.day_kwh), count(*))
+                ELSE 'За выбранный период' END
+    FROM month_slices period_slice CROSS JOIN LATERAL ({days}) d
+    WHERE NOT period_slice.whole GROUP BY period_slice.month
+)
+SELECT *, month_rub / nullif(month_kwh, 0) AS average_rate FROM selected_totals
+""".strip()
+
+
+def energy_selected_days_sql(start="$__timeFrom()", stop="$__timeTo()"):
+    """Keep canonical daily charges; measure only clipped boundary days anew.
+
+    Partial days require counter anchors near each boundary and a trustworthy
+    canonical day total for the month's progressive tariff position. Missing
+    anchors or counter corrections leave the partial day unknown.
+    """
+    zone = ENERGY_TIMEZONE
+    rollup = energy_rollup_sql(start, stop, source="energy_monthly_samples", include_cumulative=True)
+    tiers = ",\n       ".join(
+        f"CASE WHEN whole_day THEN day_tier{tier}_rub WHEN selected_start_kwh >= 0 THEN "
+        f"(({after}) - ({before})) * rate{tier} END AS day_tier{tier}_rub"
+        for tier, (after, before) in enumerate(zip(
+            energy_tier_volumes_sql("selected_end_kwh"),
+            energy_tier_volumes_sql("selected_start_kwh"),
+        ), 1)
+    )
+    return f"""
+WITH clock AS NOT MATERIALIZED (
+    SELECT ({start})::timestamptz AS start_at,
+           LEAST(({stop})::timestamptz, now()) AS stop_at
+), rollup AS (
+{rollup}
+), windows AS (
+    SELECT r.*, greatest(c.start_at, r.day::timestamp AT TIME ZONE '{zone}') AS lo,
+           least(c.stop_at, (r.day + 1)::timestamp AT TIME ZONE '{zone}') AS hi,
+           r.day::timestamp AT TIME ZONE '{zone}' AS midnight,
+           c.start_at <= r.day::timestamp AT TIME ZONE '{zone}' AND (
+               c.stop_at >= (r.day + 1)::timestamp AT TIME ZONE '{zone}'
+               OR (r.day = (now() AT TIME ZONE '{zone}')::date AND c.stop_at >= coalesce((
+                   SELECT max(e.ts) FROM energy_monthly_samples e
+                   WHERE {ENERGY_FILTER} AND e.ts >= now() - interval '2 hours' AND e.ts <= now()
+               ), now()))
+           ) AS whole_day
+    FROM rollup r CROSS JOIN clock c
+    WHERE c.stop_at > c.start_at
+      AND r.day::timestamp AT TIME ZONE '{zone}' < c.stop_at
+      AND (r.day + 1)::timestamp AT TIME ZONE '{zone}' > c.start_at
+), clipped AS (
+    SELECT w.*, CASE WHEN w.lo = w.midnight THEN anchor.kwh ELSE initial.kwh END AS initial_kwh,
+           ending.kwh AS ending_kwh,
+           anchor.kwh AS midnight_kwh,
+           checks.lowest, checks.highest
+    FROM windows w
+    LEFT JOIN LATERAL (
+        SELECT {ENERGY_VALUE} AS kwh FROM energy_monthly_samples e
+        WHERE NOT w.whole_day AND {ENERGY_FILTER}
+          AND e.ts BETWEEN w.lo - interval '10 minutes' AND w.lo
+        ORDER BY e.ts DESC LIMIT 1
+    ) initial ON true
+    LEFT JOIN LATERAL (
+        SELECT {ENERGY_VALUE} AS kwh FROM energy_monthly_samples e
+        WHERE NOT w.whole_day AND {ENERGY_FILTER}
+          AND e.ts BETWEEN w.hi - interval '10 minutes' AND w.hi
+        ORDER BY e.ts DESC LIMIT 1
+    ) ending ON true
+    LEFT JOIN LATERAL (
+        -- Match the rollup's nearest-midnight convention.
+        SELECT {ENERGY_VALUE} AS kwh FROM energy_monthly_samples e
+        WHERE NOT w.whole_day AND {ENERGY_FILTER}
+          AND e.ts BETWEEN w.midnight - interval '10 minutes' AND w.midnight + interval '10 minutes'
+          AND (w.day <> w.month OR e.ts <= w.midnight)
+        ORDER BY abs(extract(epoch FROM e.ts - w.midnight)), e.ts DESC LIMIT 1
+    ) anchor ON true
+    LEFT JOIN LATERAL (
+        SELECT min({ENERGY_VALUE}) AS lowest, max({ENERGY_VALUE}) AS highest,
+               bool_and(delta >= 0) AS monotonic
+        FROM (
+            SELECT e.*, {ENERGY_VALUE} - lag({ENERGY_VALUE}) OVER (ORDER BY e.ts, {ENERGY_VALUE}) AS delta
+            FROM energy_monthly_samples e WHERE NOT w.whole_day AND {ENERGY_FILTER}
+              AND e.ts BETWEEN w.midnight - interval '10 minutes' AND w.hi
+        ) e
+    ) checks ON checks.monotonic
+), validated AS (
+    SELECT *, day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 AND day_source IS NULL
+              AND initial_kwh >= midnight_kwh AND ending_kwh >= initial_kwh
+              AND lowest <= midnight_kwh AND highest = ending_kwh
+              AND ending_kwh - midnight_kwh <= day_kwh AS valid_clip
+    FROM clipped
+), measured AS (
+    SELECT *, CASE WHEN valid_clip THEN
+                   cumulative_kwh - day_kwh + initial_kwh - midnight_kwh END AS selected_start_kwh,
+              CASE WHEN valid_clip THEN
+                   cumulative_kwh - day_kwh + ending_kwh - midnight_kwh END AS selected_end_kwh
+    FROM validated
+)
+SELECT day,
+       CASE WHEN whole_day THEN day_kwh ELSE selected_end_kwh - selected_start_kwh END AS day_kwh,
+       CASE WHEN whole_day THEN day_rub ELSE
+           ({energy_charge_sql("selected_end_kwh")}) - ({energy_charge_sql("selected_start_kwh")})
+       END AS day_rub,
+       {tiers},
+       CASE WHEN whole_day THEN day_source END AS day_source
+FROM measured ORDER BY day
+""".strip()
 
 
 def energy_current_month_sql():
@@ -1371,16 +1499,7 @@ FROM ({energy_current_month_sql()}) AS m"""
     controls = panel_common("", "text", 0, 4, 24, 2)
     controls.pop("datasource", None)
     controls["transparent"] = True
-    controls["options"] = {
-        "mode": "markdown",
-        "content": (
-            "Период и произвольные даты — в календаре справа вверху. "
-            "[7 дней](/grafana/d/cottage-energy/?from=now-6d/d&to=now) · "
-            "[Последние 30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now) · "
-            "[Этот месяц](/grafana/d/cottage-energy/?from=now/M&to=now) · "
-            "[12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now)"
-        ),
-    }
+    controls["options"] = {"mode": "markdown"}
     panels.append(controls)
 
     changes = ", ".join(f"date '{start}'" for start, *_ in ENERGY_TARIFFS[1:]) or "NULL::date"
@@ -1393,14 +1512,13 @@ SELECT to_char(d.day, 'DD.MM.YYYY') AS "День", d.day_kwh AS "кВт·ч",
             ELSE CASE WHEN d.day_kwh IS NULL THEN 'Нет данных'
                       WHEN d.day = (now() AT TIME ZONE '{ENERGY_TIMEZONE}')::date THEN 'По сегодня' END
        END AS "Показания", d.day IN ({changes}) AS "Смена тарифа"
-FROM ({energy_rollup_sql()}) AS d
-WHERE d.day >= ($__timeFrom()::timestamptz AT TIME ZONE '{ENERGY_TIMEZONE}')::date
-  AND d.day <= (($__timeTo()::timestamptz - interval '1 microsecond') AT TIME ZONE '{ENERGY_TIMEZONE}')::date
+FROM ({energy_selected_days_sql()}) AS d
 ORDER BY d.day"""
     daily = calendar_chart(
         "Расход и стоимость по дням", 6, daily_sql,
         "Столбцы показывают стоимость по тарифным диапазонам, линия — расход. "
-        "Сутки отсчитываются по МСК. Подсказка показывает источник восстановленных значений.",
+        "Сутки отсчитываются по МСК. Для части суток расход считается между выбранными границами. "
+        "Подсказка показывает источник восстановленных значений.",
     )
     panels.append(daily)
 
@@ -1412,11 +1530,9 @@ FROM ({energy_monthly_history_sql()}) m ORDER BY m.month DESC"""
     month_panel_id = len(panels) + 1
     month_chart = calendar_chart(
         "Расход и стоимость по месяцам", 15, monthly_sql,
-        "По умолчанию показаны последние 12 месяцев. Календарь задаёт произвольный период. "
-        "Выбранные календарные месяцы показаны целиком, текущий — по сегодня.",
+        "Расход и стоимость за выбранный период, сгруппированные по календарным месяцам МСК. "
+        "Для неполного месяца при пропусках в подсказке указано число дней с показаниями.",
     )
-    month_chart["timeFrom"] = "11M/M"
-    month_chart["hideTimeOverride"] = True
     panels.append(month_chart)
     monthly_table = table(
         "Месяцы · расход и оценка", 0, 24, 13, 11, None,
@@ -1446,7 +1562,7 @@ FROM ({energy_monthly_history_sql()}) m ORDER BY m.month DESC"""
 
     compare = panel_common("Сегодня и вчера · завершённые часы МСК", "barchart", 13, 24, 11, 11)
     compare["targets"] = [sql_target("A", energy_hour_sql(today_comparison=True), fmt="table")]
-    compare["description"] = "Текущий неполный час исключён из сравнения. Вчерашний расход виден за полные сутки."
+    compare["description"] = "Сравнение привязано к сегодняшней и вчерашней датам по МСК. Текущий неполный час исключён."
     compare["fieldConfig"] = {"defaults": {"unit": "suffix: кВт·ч", "min": 0}}
     compare["options"] = {
         "xField": "Час МСК", "stacking": "none", "groupWidth": 0.82, "xTickLabelRotation": -45,
@@ -1461,7 +1577,6 @@ FROM ({energy_monthly_history_sql()}) m ORDER BY m.month DESC"""
             "Разность показаний у границ часа либо часовой итог контроллера. Если доступна только средняя мощность за полный час, оценка показана отдельным рядом."
         ), span_nulls_ms=False,
     )
-    hourly["timeFrom"] = "24h"
     hourly["fieldConfig"]["defaults"]["custom"].update(
         {"drawStyle": "bars", "fillOpacity": 75, "spanNulls": False, "lineWidth": 0}
     )
@@ -1520,8 +1635,8 @@ GROUP BY 1 ORDER BY 1
             description="Активная мощность по фазам L1/L2/L3.",
         )
     )
-    controls["options"]["content"] += (
-        f" · [Мощность по фазам](/grafana/d/cottage-energy/?${{__url_time_range}}&viewPanel={len(panels)})"
+    controls["options"]["content"] = (
+        f"[Мощность по фазам](/grafana/d/cottage-energy/?${{__url_time_range}}&viewPanel={len(panels)})"
     )
     y += 8
 

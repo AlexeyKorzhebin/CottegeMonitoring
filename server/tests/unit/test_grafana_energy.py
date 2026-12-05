@@ -30,9 +30,9 @@ def test_dashboard_defaults_and_shared_tariff():
     assert presets["Последние 30 дней"]["from"] == electricity["time"]["from"]
     assert presets["7 дней"]["from"] == "now-6d/d"
     daily = next(p for p in electricity["panels"] if p["title"] == "Расход и стоимость по дням")
-    assert "timeFrom" not in daily
+    assert all("timeFrom" not in p and "timeShift" not in p for p in electricity["panels"])
     controls = next(p for p in electricity["panels"] if p["type"] == "text")
-    assert "[Последние 30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now)" in controls["options"]["content"]
+    assert "from=" not in controls["options"]["content"]
     assert "DD.MM.YYYY" in daily["targets"][0]["rawSql"]
     assert not overview.get("templating", {}).get("list")
 
@@ -88,6 +88,34 @@ ORDER BY day;
     ]
 
 
+def test_selected_hours_keep_monthly_tariff_position_when_grouped_by_month():
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL to run the PostgreSQL fixture")
+    generator = load_generator()
+    month = generator.energy_monthly_history_sql("'2026-10-02 06:00+03'", "'2026-10-02 12:00+03'")
+    # In the selected six hours the counter crosses 3,900 kWh for October.
+    sql = f"""
+WITH energy_monthly_samples AS (
+    SELECT ts::timestamptz, 'house' AS house_id, '32/1/59' AS ga,
+           to_jsonb(kwh) AS value, 'knx.groupwrite' AS type
+    FROM (VALUES
+        ('2026-10-01 00:00+03', 1000), ('2026-10-01 23:58+03', 4880),
+        ('2026-10-02 00:00+03', 4880), ('2026-10-02 06:00+03', 4890),
+        ('2026-10-02 12:00+03', 4910), ('2026-10-02 23:58+03', 4930)
+    ) sample(ts, kwh)
+)
+SELECT month, month_kwh, round(month_rub, 2),
+       round(tier1_rub, 2), round(tier2_rub, 2), round(tier3_rub, 2)
+FROM ({month}) m;
+"""
+    result = subprocess.run(
+        [*shlex.split(command), "-XAt", "-v", "ON_ERROR_STOP=1"],
+        input=sql, text=True, capture_output=True, check=True,
+    )
+    assert result.stdout.strip() == "2026-10-01|20|155.00|74.60|80.40|0.00"
+
+
 def test_daily_and_monthly_charts_use_unique_calendar_rows_and_share_monthly_data():
     panels = {panel["title"]: panel for panel in load_generator().energy()["panels"]}
     daily = panels["Расход и стоимость по дням"]
@@ -101,7 +129,6 @@ def test_daily_and_monthly_charts_use_unique_calendar_rows_and_share_monthly_dat
         assert target["format"] == "table"
         assert date_format in target["rawSql"]
         assert "$__timeFrom()" in target["rawSql"] and "$__timeTo()" in target["rawSql"]
-    assert monthly["timeFrom"] == "11M/M"
     table = panels["Месяцы · расход и оценка"]
     assert table["targets"][0]["panelId"] == monthly["id"]
     summary = panels["Расход за месяц"]
