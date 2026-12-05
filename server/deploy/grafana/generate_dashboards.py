@@ -1131,7 +1131,7 @@ ORDER BY room
 def energy():
     global _PANEL_ID
     _PANEL_ID = 0
-    panels = [nav_panel(0), row("С начала месяца · МСК", 2)]
+    panels = [nav_panel(0), row("Текущий месяц · МСК", 2)]
     month_sql = energy_current_month_sql()
     for x, title, columns, unit, description in (
         (0, "Расход", "kwh", "suffix: кВт·ч",
@@ -1147,7 +1147,7 @@ def energy():
             graph_mode="none", color_mode="none", no_value="—", description=description,
         ))
     tariff = stat(
-        "Ставка", 18, 3, 6, 4,
+        "Ставка сейчас", 18, 3, 6, 4,
         f"""SELECT CASE tier WHEN 2 THEN rate2 WHEN 3 THEN rate3 ELSE rate1 END AS value
 FROM ({month_sql}) AS m""",
         unit="suffix: ₽/кВт·ч", decimals=2, graph_mode="none", color_mode="none", no_value="Нет ставки",
@@ -1218,22 +1218,27 @@ FROM ({rollup}) AS d {daily_filter} ORDER BY d.day
 FROM ({history_rollup}) AS rollup"""
     month_chart = panel_common("Расход по диапазонам", "barchart", 0, 19, 12, 13)
     month_chart["targets"] = [sql_target("A", f"""
-SELECT to_char(month, 'MM.YY') AS "Месяц",
+SELECT concat((ARRAY['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'])
+                  [extract(month FROM month)::integer], ' ', to_char(month, 'YY')) AS "Месяц",
        round(tier1_kwh, 1) AS "Диапазон 1", round(tier2_kwh, 1) AS "Диапазон 2",
        round(tier3_kwh, 1) AS "Диапазон 3"
 FROM ({monthly}) AS m ORDER BY month
 """.strip(), fmt="table")]
     month_chart["fieldConfig"] = {
-        "defaults": {"min": 0, "unit": "suffix: кВт·ч"},
+        "defaults": {"min": 0},
         "overrides": [
             {"matcher": {"id": "byName", "options": f"Диапазон {tier}"},
-             "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": color}}]}
+             "properties": [
+                 {"id": "unit", "value": "suffix: кВт·ч"},
+                 {"id": "color", "value": {"mode": "fixed", "fixedColor": color}},
+             ]}
             for tier, color in enumerate(("blue", "orange", "red"), start=1)
         ],
     }
     month_chart["description"] = "Двенадцать календарных месяцев до конца выбранного периода. Октябрь 2026 — смена ставок."
     month_chart["options"] = {
-        "xField": "Месяц", "stacking": "normal", "groupWidth": 0.72, "showValue": "never",
+        "xField": "Месяц", "stacking": "normal", "groupWidth": 0.72,
+        "showValue": "never", "xTickLabelRotation": -45,
         "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
         "tooltip": {"mode": "multi", "sort": "none"},
     }
