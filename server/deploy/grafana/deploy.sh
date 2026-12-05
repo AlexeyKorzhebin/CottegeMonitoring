@@ -7,6 +7,16 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 echo "== generate dashboards =="
 python3 "$ROOT/generate_dashboards.py"
 
+echo "== compare panel inventory with production =="
+inventory=$(mktemp -d)
+trap 'rm -rf "$inventory"' EXIT
+ssh elion 'if test -d /var/lib/grafana/dashboards/cottage; then
+  tar -C /var/lib/grafana/dashboards/cottage -cf - .
+else
+  tar -cf - -T /dev/null
+fi' | tar -C "$inventory" -xf -
+python3 "$ROOT/check_panel_inventory.py" "$inventory" "$ROOT"/dashboards/cottage_*.json "$@"
+
 echo "== ensure remote staging dir =="
 ssh elion 'mkdir -p /tmp/cottage-grafana-dashboards'
 scp "$ROOT"/dashboards/cottage_*.json \

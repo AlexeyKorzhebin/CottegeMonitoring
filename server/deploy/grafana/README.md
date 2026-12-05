@@ -119,6 +119,8 @@ Grafana on elion is **OSS** — Grafana Assistant CLI (Cloud A2A) **не раб�
 ./server/deploy/grafana/deploy.sh
 ```
 
+Перед публикацией скрипт сверяет названия, типы и количество панелей каждого изменяемого дашборда с рабочими файлами. Если по согласованному редизайну панель переименована, заменена или объединена с другой, проверьте показанный список и укажите соответствующий UID, например `deploy.sh --accept-redesign cottage-batteries`.
+
 Creates read-only role `cottage_grafana`, datasource UID `cottage-monitoring-pg`,
 and file-provisions JSON under `/var/lib/grafana/dashboards/cottage`.
 

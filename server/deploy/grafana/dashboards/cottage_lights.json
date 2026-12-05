@@ -1947,6 +1947,102 @@
         "perPage": 20
       },
       "description": "Строб: жёлтый = ВКЛ, тёмный = выкл. Ширина полосы = сколько горел. Наведите курсор — длительность интервала. Сырые events, без группировки по интервалу."
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Сколько горело",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 42
+      },
+      "collapsed": false
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Часы горения по комнатам",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 43
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH seeded AS (\n  SELECT $__timeFrom()::timestamptz AS ts, e.ga, e.value\n  FROM (\n    SELECT DISTINCT ON (ga) ga, value\n    FROM events\n    WHERE house_id = 'house' AND ga IN ('1/2/6', '1/2/7', '1/2/4', '1/2/3', '1/2/2', '1/2/9', '1/2/8', '1/2/18', '1/2/19', '1/2/12', '1/2/13', '1/2/14', '1/2/15', '1/2/11', '1/2/16', '1/2/17', '1/2/20', '1/2/1', '1/2/5', '1/2/10')\n      AND ts < $__timeFrom()::timestamptz\n    ORDER BY ga, ts DESC\n  ) e\n  UNION ALL\n  SELECT e.ts, e.ga, e.value\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga IN ('1/2/6', '1/2/7', '1/2/4', '1/2/3', '1/2/2', '1/2/9', '1/2/8', '1/2/18', '1/2/19', '1/2/12', '1/2/13', '1/2/14', '1/2/15', '1/2/11', '1/2/16', '1/2/17', '1/2/20', '1/2/1', '1/2/5', '1/2/10') AND $__timeFilter(e.ts)\n),\nd AS (\n  SELECT s.ga, s.ts,\n         CASE WHEN lower(s.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END AS on,\n         lead(s.ts) OVER (PARTITION BY s.ga ORDER BY s.ts) AS next_ts\n  FROM seeded s\n)\nSELECT\n  CASE d.ga WHEN '1/2/6' THEN 'Гостиная' WHEN '1/2/7' THEN 'Кухня' WHEN '1/2/4' THEN 'Спальня' WHEN '1/2/3' THEN 'Холл' WHEN '1/2/2' THEN 'Тамбур' WHEN '1/2/9' THEN 'Серверная' WHEN '1/2/8' THEN 'Ванная' WHEN '1/2/18' THEN 'Торшер' WHEN '1/2/19' THEN 'Подсветка кухня' WHEN '1/2/12' THEN 'Настя' WHEN '1/2/13' THEN 'Тим' WHEN '1/2/14' THEN 'Кабинет' WHEN '1/2/15' THEN 'Холл 2эт' WHEN '1/2/11' THEN 'Гостевая' WHEN '1/2/16' THEN 'Ванна 2эт' WHEN '1/2/17' THEN 'Чердак' WHEN '1/2/20' THEN 'Тайфайтер' WHEN '1/2/1' THEN 'Крыльцо' WHEN '1/2/5' THEN 'Терраса' WHEN '1/2/10' THEN 'Балкон' END AS room,\n  round((sum(EXTRACT(EPOCH FROM (coalesce(d.next_ts, least(now(), $__timeTo()::timestamptz)) - d.ts)))\n         FILTER (WHERE d.on = 1))::numeric / 3600.0, 2) AS hours\nFROM d\nGROUP BY d.ga\nHAVING sum(EXTRACT(EPOCH FROM (coalesce(d.next_ts, least(now(), $__timeTo()::timestamptz)) - d.ts)))\n       FILTER (WHERE d.on = 1) > 0\nORDER BY hours DESC"
+        }
+      ],
+      "description": "Суммарное время в состоянии ON за выбранный период. Считается по событиям 1/2/*, состояние на начало периода учитывается. Шкала: зелёный до 2 ч, жёлтый до 4, оранжевый до 6, красный больше.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hours"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "h"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 8
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "semi-dark-green",
+                      "value": null
+                    },
+                    {
+                      "color": "semi-dark-yellow",
+                      "value": 2
+                    },
+                    {
+                      "color": "orange",
+                      "value": 4
+                    },
+                    {
+                      "color": "semi-dark-red",
+                      "value": 6
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

@@ -140,3 +140,39 @@ def test_ai_srv_temp_thresholds() -> None:
     temp = next(p for p in dash["panels"] if p.get("title") == "Температура")
     assert temp["fieldConfig"]["defaults"]["thresholds"] == mod.AI_TEMP_THRESHOLDS
     assert temp["options"]["colorMode"] == "background"
+
+
+def test_outlet_history_has_only_real_events_and_breaks_gaps() -> None:
+    mod = _load_generate_dashboards()
+    dash = mod.ai_srv()
+    for title in ("Розетка: мощность / ток / напряжение", "Розетка: энергия, кВт·ч"):
+        panel = next(p for p in dash["panels"] if p.get("title") == title)
+        sql = panel["targets"][0]["rawSql"]
+        assert "FROM events e" in sql and "$__timeFilter(e.ts)" in sql
+        assert "current_state" not in sql
+        assert "last_before" not in sql and "last_at_end" not in sql
+        custom = panel["fieldConfig"]["defaults"]["custom"]
+        assert custom["spanNulls"] is False
+        assert custom["insertNulls"] == 2 * 60 * 60 * 1000
+
+
+def test_outlet_latest_identifies_actual_measurement_age() -> None:
+    mod = _load_generate_dashboards()
+    for title, ga, *_ in mod.AI_SRV_PLUG_METRICS:
+        panel = next(p for p in mod.ai_srv()["panels"] if p.get("title") == title)
+        sql = panel["targets"][0]["rawSql"]
+        assert ga in sql and "FROM events e" in sql
+        assert "устарело" in sql and "to_char(e.ts" in sql
+        assert "current_state" not in sql
+
+
+def test_outlet_daily_uses_selector_and_reports_partial_coverage() -> None:
+    mod = _load_generate_dashboards()
+    panel = next(p for p in mod.ai_srv()["panels"] if p.get("title") == "Энергия розетки по дням")
+    assert "timeFrom" not in panel
+    sql = panel["targets"][0]["rawSql"]
+    assert "$__timeFilter(e.ts)" in sql
+    assert "val >= prev_v" in sql
+    assert "interval '2 hours'" in sql
+    assert "prev_ts AT TIME ZONE 'Europe/Moscow') = day" in sql
+    assert '"Покрытие, ч"' in sql

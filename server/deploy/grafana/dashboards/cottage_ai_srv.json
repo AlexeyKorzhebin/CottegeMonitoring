@@ -675,7 +675,7 @@
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH bounds AS (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nlast_before AS (\n  SELECT DISTINCT ON (e.ga)\n    b.t0 AS ts,\n    e.ga,\n    e.value\n  FROM events e\n  CROSS JOIN bounds b\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('35/1/2','35/1/3','35/1/4')\n    AND e.ts < b.t0\n  ORDER BY e.ga, e.ts DESC\n),\nin_range AS (\n  SELECT e.ts, e.ga, e.value\n  FROM events e\n  CROSS JOIN bounds b\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('35/1/2','35/1/3','35/1/4')\n    AND e.ts >= b.t0 AND e.ts <= b.t1\n),\nlast_at_end AS (\n  SELECT DISTINCT ON (e.ga)\n    b.t1 AS ts,\n    e.ga,\n    e.value\n  FROM events e\n  CROSS JOIN bounds b\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('35/1/2','35/1/3','35/1/4')\n    AND e.ts <= b.t1\n  ORDER BY e.ga, e.ts DESC\n)\nSELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/2') AS \"Температура\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/3') AS \"RPM\",\n  avg(CASE WHEN (e.value #>> '{}')::double precision < 0 THEN -1 ELSE (e.value #>> '{}')::double precision / 255.0 * 100 END) FILTER (WHERE e.ga = '35/1/4') AS \"PWM %\"\nFROM (\n  SELECT ts, ga, value FROM last_before\n  UNION ALL\n  SELECT ts, ga, value FROM in_range\n  UNION ALL\n  SELECT ts, ga, value FROM last_at_end\n) e\nGROUP BY 1 ORDER BY 1"
+          "rawSql": "WITH bounds AS (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nsrc AS (\n  SELECT e.ts, e.ga, e.value\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga IN ('35/1/2','35/1/3','35/1/4')\n  UNION ALL\n  SELECT cs.ts, replace(cs.ga, '-', '/') AS ga, cs.value\n  FROM current_state cs\n  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') IN ('35/1/2','35/1/3','35/1/4')\n),\nlast_before AS (\n  SELECT DISTINCT ON (s.ga)\n    b.t0 AS ts,\n    s.ga,\n    s.value\n  FROM src s\n  CROSS JOIN bounds b\n  WHERE s.ts < b.t0\n  ORDER BY s.ga, s.ts DESC\n),\ncs_hold AS (\n  SELECT b.t0 AS ts, replace(cs.ga, '-', '/') AS ga, cs.value\n  FROM current_state cs\n  CROSS JOIN bounds b\n  WHERE cs.house_id = 'house'\n    AND replace(cs.ga, '-', '/') IN ('35/1/2','35/1/3','35/1/4')\n    AND NOT EXISTS (\n      SELECT 1 FROM last_before lb WHERE lb.ga = replace(cs.ga, '-', '/')\n    )\n),\nin_range AS (\n  SELECT s.ts, s.ga, s.value\n  FROM src s\n  CROSS JOIN bounds b\n  WHERE s.ts >= b.t0 AND s.ts <= b.t1\n),\nlast_at_end AS (\n  SELECT DISTINCT ON (s.ga)\n    b.t1 AS ts,\n    s.ga,\n    s.value\n  FROM src s\n  CROSS JOIN bounds b\n  WHERE s.ts <= b.t1\n  ORDER BY s.ga, s.ts DESC\n)\nSELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/2') AS \"Температура\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/3') AS \"RPM\",\n  avg(CASE WHEN (e.value #>> '{}')::double precision < 0 THEN -1 ELSE (e.value #>> '{}')::double precision / 255.0 * 100 END) FILTER (WHERE e.ga = '35/1/4') AS \"PWM %\"\nFROM (\n  SELECT ts, ga, value FROM last_before\n  UNION ALL\n  SELECT ts, ga, value FROM cs_hold\n  UNION ALL\n  SELECT ts, ga, value FROM in_range\n  UNION ALL\n  SELECT ts, ga, value FROM last_at_end\n) e\nGROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -882,7 +882,7 @@
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH bounds AS (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nlast_before AS (\n  SELECT DISTINCT ON (e.ga)\n    b.t0 AS ts,\n    e.ga,\n    e.value\n  FROM events e\n  CROSS JOIN bounds b\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('35/1/8','35/1/9','35/1/10')\n    AND e.ts < b.t0\n  ORDER BY e.ga, e.ts DESC\n),\nin_range AS (\n  SELECT e.ts, e.ga, e.value\n  FROM events e\n  CROSS JOIN bounds b\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('35/1/8','35/1/9','35/1/10')\n    AND e.ts >= b.t0 AND e.ts <= b.t1\n),\nlast_at_end AS (\n  SELECT DISTINCT ON (e.ga)\n    b.t1 AS ts,\n    e.ga,\n    e.value\n  FROM events e\n  CROSS JOIN bounds b\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('35/1/8','35/1/9','35/1/10')\n    AND e.ts <= b.t1\n  ORDER BY e.ga, e.ts DESC\n)\nSELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/8') AS \"GPU %\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/9') AS \"VRAM GiB\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/10') AS \"Мощность\"\nFROM (\n  SELECT ts, ga, value FROM last_before\n  UNION ALL\n  SELECT ts, ga, value FROM in_range\n  UNION ALL\n  SELECT ts, ga, value FROM last_at_end\n) e\nGROUP BY 1 ORDER BY 1"
+          "rawSql": "WITH bounds AS (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nsrc AS (\n  SELECT e.ts, e.ga, e.value\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga IN ('35/1/8','35/1/9','35/1/10')\n  UNION ALL\n  SELECT cs.ts, replace(cs.ga, '-', '/') AS ga, cs.value\n  FROM current_state cs\n  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') IN ('35/1/8','35/1/9','35/1/10')\n),\nlast_before AS (\n  SELECT DISTINCT ON (s.ga)\n    b.t0 AS ts,\n    s.ga,\n    s.value\n  FROM src s\n  CROSS JOIN bounds b\n  WHERE s.ts < b.t0\n  ORDER BY s.ga, s.ts DESC\n),\ncs_hold AS (\n  SELECT b.t0 AS ts, replace(cs.ga, '-', '/') AS ga, cs.value\n  FROM current_state cs\n  CROSS JOIN bounds b\n  WHERE cs.house_id = 'house'\n    AND replace(cs.ga, '-', '/') IN ('35/1/8','35/1/9','35/1/10')\n    AND NOT EXISTS (\n      SELECT 1 FROM last_before lb WHERE lb.ga = replace(cs.ga, '-', '/')\n    )\n),\nin_range AS (\n  SELECT s.ts, s.ga, s.value\n  FROM src s\n  CROSS JOIN bounds b\n  WHERE s.ts >= b.t0 AND s.ts <= b.t1\n),\nlast_at_end AS (\n  SELECT DISTINCT ON (s.ga)\n    b.t1 AS ts,\n    s.ga,\n    s.value\n  FROM src s\n  CROSS JOIN bounds b\n  WHERE s.ts <= b.t1\n  ORDER BY s.ga, s.ts DESC\n)\nSELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/8') AS \"GPU %\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/9') AS \"VRAM GiB\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/10') AS \"Мощность\"\nFROM (\n  SELECT ts, ga, value FROM last_before\n  UNION ALL\n  SELECT ts, ga, value FROM cs_hold\n  UNION ALL\n  SELECT ts, ga, value FROM in_range\n  UNION ALL\n  SELECT ts, ga, value FROM last_at_end\n) e\nGROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -969,7 +969,7 @@
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH bounds AS (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nlast_before AS (\n  SELECT DISTINCT ON (e.ga)\n    b.t0 AS ts,\n    e.ga,\n    e.value\n  FROM events e\n  CROSS JOIN bounds b\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('35/1/11','35/1/12','35/1/13')\n    AND e.ts < b.t0\n  ORDER BY e.ga, e.ts DESC\n),\nin_range AS (\n  SELECT e.ts, e.ga, e.value\n  FROM events e\n  CROSS JOIN bounds b\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('35/1/11','35/1/12','35/1/13')\n    AND e.ts >= b.t0 AND e.ts <= b.t1\n),\nlast_at_end AS (\n  SELECT DISTINCT ON (e.ga)\n    b.t1 AS ts,\n    e.ga,\n    e.value\n  FROM events e\n  CROSS JOIN bounds b\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('35/1/11','35/1/12','35/1/13')\n    AND e.ts <= b.t1\n  ORDER BY e.ga, e.ts DESC\n)\nSELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/11') AS \"CPU %\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/12') AS \"RAM GiB\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/13') AS \"Диск %\"\nFROM (\n  SELECT ts, ga, value FROM last_before\n  UNION ALL\n  SELECT ts, ga, value FROM in_range\n  UNION ALL\n  SELECT ts, ga, value FROM last_at_end\n) e\nGROUP BY 1 ORDER BY 1"
+          "rawSql": "WITH bounds AS (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nsrc AS (\n  SELECT e.ts, e.ga, e.value\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga IN ('35/1/11','35/1/12','35/1/13')\n  UNION ALL\n  SELECT cs.ts, replace(cs.ga, '-', '/') AS ga, cs.value\n  FROM current_state cs\n  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') IN ('35/1/11','35/1/12','35/1/13')\n),\nlast_before AS (\n  SELECT DISTINCT ON (s.ga)\n    b.t0 AS ts,\n    s.ga,\n    s.value\n  FROM src s\n  CROSS JOIN bounds b\n  WHERE s.ts < b.t0\n  ORDER BY s.ga, s.ts DESC\n),\ncs_hold AS (\n  SELECT b.t0 AS ts, replace(cs.ga, '-', '/') AS ga, cs.value\n  FROM current_state cs\n  CROSS JOIN bounds b\n  WHERE cs.house_id = 'house'\n    AND replace(cs.ga, '-', '/') IN ('35/1/11','35/1/12','35/1/13')\n    AND NOT EXISTS (\n      SELECT 1 FROM last_before lb WHERE lb.ga = replace(cs.ga, '-', '/')\n    )\n),\nin_range AS (\n  SELECT s.ts, s.ga, s.value\n  FROM src s\n  CROSS JOIN bounds b\n  WHERE s.ts >= b.t0 AND s.ts <= b.t1\n),\nlast_at_end AS (\n  SELECT DISTINCT ON (s.ga)\n    b.t1 AS ts,\n    s.ga,\n    s.value\n  FROM src s\n  CROSS JOIN bounds b\n  WHERE s.ts <= b.t1\n  ORDER BY s.ga, s.ts DESC\n)\nSELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/11') AS \"CPU %\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/12') AS \"RAM GiB\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/13') AS \"Диск %\"\nFROM (\n  SELECT ts, ga, value FROM last_before\n  UNION ALL\n  SELECT ts, ga, value FROM cs_hold\n  UNION ALL\n  SELECT ts, ga, value FROM in_range\n  UNION ALL\n  SELECT ts, ga, value FROM last_at_end\n) e\nGROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -1040,7 +1040,7 @@
     {
       "id": 15,
       "type": "row",
-      "title": "Авария",
+      "title": "Розетка AI-SRV_Switcher",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -1052,6 +1052,451 @@
     {
       "id": 16,
       "type": "stat",
+      "title": "Розетка",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 39
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT now() AS time, CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/6/6'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OFF",
+                  "color": "semi-dark-red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "ON",
+                  "color": "semi-dark-green",
+                  "index": 1
+                }
+              }
+            }
+          ]
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "GA 32/6/6 — status Zigbee-розетки AI-SRV_Switcher. Пишем в control 32/6/5, здесь только факт вкл/выкл."
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "Мощность розетки",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 4,
+        "y": 39
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT coalesce((SELECT ((e.value #>> '{}')::double precision)::text || ' Вт · ' ||\n  to_char(e.ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК · ' ||\n  CASE WHEN e.ts < now() - interval '2 hours' THEN 'устарело' ELSE 'измерение' END\nFROM events e WHERE e.house_id = 'house' AND e.ga = '35/1/20'\nORDER BY e.ts DESC LIMIT 1), 'нет измерений') AS value"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          }
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "GA 35/1/20 — последнее настоящее событие розетки AI-SRV_Switcher. Дата снимка current_state не является датой измерения. Не путать с мощностью GPU 35/1/10."
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "Ток розетки",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 9,
+        "y": 39
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT coalesce((SELECT ((e.value #>> '{}')::double precision)::text || ' А · ' ||\n  to_char(e.ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК · ' ||\n  CASE WHEN e.ts < now() - interval '2 hours' THEN 'устарело' ELSE 'измерение' END\nFROM events e WHERE e.house_id = 'house' AND e.ga = '35/1/21'\nORDER BY e.ts DESC LIMIT 1), 'нет измерений') AS value"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          }
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "GA 35/1/21 — последнее настоящее событие розетки AI-SRV_Switcher. Дата снимка current_state не является датой измерения. Не путать с мощностью GPU 35/1/10."
+    },
+    {
+      "id": 19,
+      "type": "stat",
+      "title": "Напряжение розетки",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 14,
+        "y": 39
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT coalesce((SELECT ((e.value #>> '{}')::double precision)::text || ' В · ' ||\n  to_char(e.ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК · ' ||\n  CASE WHEN e.ts < now() - interval '2 hours' THEN 'устарело' ELSE 'измерение' END\nFROM events e WHERE e.house_id = 'house' AND e.ga = '35/1/22'\nORDER BY e.ts DESC LIMIT 1), 'нет измерений') AS value"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          }
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "GA 35/1/22 — последнее настоящее событие розетки AI-SRV_Switcher. Дата снимка current_state не является датой измерения. Не путать с мощностью GPU 35/1/10."
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "Энергия розетки",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 19,
+        "y": 39
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT coalesce((SELECT ((e.value #>> '{}')::double precision)::text || ' кВт·ч · ' ||\n  to_char(e.ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК · ' ||\n  CASE WHEN e.ts < now() - interval '2 hours' THEN 'устарело' ELSE 'измерение' END\nFROM events e WHERE e.house_id = 'house' AND e.ga = '35/1/23'\nORDER BY e.ts DESC LIMIT 1), 'нет измерений') AS value"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          }
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "GA 35/1/23 — последнее настоящее событие розетки AI-SRV_Switcher. Дата снимка current_state не является датой измерения. Не путать с мощностью GPU 35/1/10."
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Розетка: мощность / ток / напряжение",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 43
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/20') AS \"Мощность\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/21') AS \"Ток\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/22') AS \"Напряжение\"\nFROM events e\nWHERE e.house_id = 'house' AND e.ga IN ('35/1/20','35/1/21','35/1/22') AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "insertNulls": 7200000,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Мощность"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "watt"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ток"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "amp"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Напряжение"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "volt"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "description": "GA 35/1/20–22 розетки AI-SRV_Switcher (Вт / А / В). Не путать с мощностью GPU 35/1/10."
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Розетка: энергия, кВт·ч",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 43
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/23') AS \"Энергия\"\nFROM events e\nWHERE e.house_id = 'house' AND e.ga IN ('35/1/23') AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "insertNulls": 7200000,
+            "lineInterpolation": "linear"
+          },
+          "unit": "suffix:kWh"
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "description": "GA 35/1/23 — накопленная энергия розетки AI-SRV_Switcher."
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Энергия розетки по дням",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 51
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH samples AS (\n  SELECT e.ts, (e.value #>> '{}')::double precision AS val,\n    lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n    lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '35/1/23'\n    AND $__timeFilter(e.ts)\n), deltas AS (\n  SELECT *, date_trunc('day', ts AT TIME ZONE 'Europe/Moscow') AS day\n  FROM samples\n)\nSELECT day AT TIME ZONE 'Europe/Moscow' AS time,\n  sum(val - prev_v) FILTER (WHERE val >= prev_v AND ts - prev_ts <= interval '2 hours'\n    AND date_trunc('day', prev_ts AT TIME ZONE 'Europe/Moscow') = day) AS \"Учтено, кВт·ч\",\n  sum(extract(epoch FROM ts - prev_ts)) FILTER (WHERE val >= prev_v\n    AND ts - prev_ts <= interval '2 hours'\n    AND date_trunc('day', prev_ts AT TIME ZONE 'Europe/Moscow') = day) / 3600.0 AS \"Покрытие, ч\"\nFROM deltas GROUP BY day ORDER BY day"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 85,
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "drawStyle": "bars",
+            "lineWidth": 0
+          },
+          "unit": "suffix:kWh"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Покрытие, ч"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "h"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "description": "Только учтённые дельты счётчика внутри суток МСК и выбранного периода. Покрытие в часах показано отдельно; неполные сутки не являются суточным расходом. Пропуски >2 ч, сбросы и переходы суток не учитываются."
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "Авария",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 59
+      },
+      "collapsed": false
+    },
+    {
+      "id": 25,
+      "type": "stat",
       "title": "Причина",
       "datasource": {
         "type": "postgres",
@@ -1061,7 +1506,7 @@
         "h": 4,
         "w": 5,
         "x": 0,
-        "y": 39
+        "y": 60
       },
       "targets": [
         {
@@ -1094,7 +1539,7 @@
       "description": "GA 35/1/15 last_shutdown_reason.reason. none → «нет»."
     },
     {
-      "id": 17,
+      "id": 26,
       "type": "stat",
       "title": "ID",
       "datasource": {
@@ -1105,7 +1550,7 @@
         "h": 4,
         "w": 5,
         "x": 5,
-        "y": 39
+        "y": 60
       },
       "targets": [
         {
@@ -1138,7 +1583,7 @@
       "description": "GA 35/1/16 event_id."
     },
     {
-      "id": 18,
+      "id": 27,
       "type": "stat",
       "title": "Статус",
       "datasource": {
@@ -1149,7 +1594,7 @@
         "h": 4,
         "w": 4,
         "x": 10,
-        "y": 39
+        "y": 60
       },
       "targets": [
         {
@@ -1182,7 +1627,7 @@
       "description": "GA 35/1/17 last_shutdown_reason.status."
     },
     {
-      "id": 19,
+      "id": 28,
       "type": "stat",
       "title": "°C аварии",
       "datasource": {
@@ -1193,14 +1638,14 @@
         "h": 4,
         "w": 4,
         "x": 14,
-        "y": 39
+        "y": 60
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT cs.ts AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/18'"
+          "rawSql": "SELECT now() AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/18'"
         }
       ],
       "fieldConfig": {
@@ -1236,7 +1681,7 @@
       "description": "GA 35/1/18 — температура в момент аварии, не текущая GPU. −1 / нет аварии → —."
     },
     {
-      "id": 20,
+      "id": 29,
       "type": "stat",
       "title": "Время",
       "datasource": {
@@ -1247,7 +1692,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 39
+        "y": 60
       },
       "targets": [
         {
