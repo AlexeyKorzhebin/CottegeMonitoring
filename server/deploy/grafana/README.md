@@ -24,8 +24,8 @@ Timeseries: `spanNulls` = **1 ч** по умолчанию; на **AI-SRV** ис
 
 | UID | Title | Contents |
 |-----|-------|----------|
-| `cottage-overview` | Overview | Instant: online, auto-heat, Total P, daily kWh, outdoor °C; lights & floor relays tables; room air temps |
-| `cottage-energy` | Electricity | Power/Q/S/PF/Hz; Total P & per-phase P; Urms/Irms; hourly kWh |
+| `cottage-overview` | Overview | Мощность, сегодня и вчера к тому же времени, расход и оценка за месяц, показание и время обновления, свет и климат |
+| `cottage-energy` | Electricity | Порог текущего диапазона, расход и оценка по дням и месяцам, почасовое сравнение, диагностика сети |
 | `cottage-climate` | Climate | Air temp & humidity timeseries; weather now; floor vs setpoint; relay history |
 | `cottage-lights` | Lights | Colored ON/OFF tiles + 0/1 history by floor |
 | `cottage-batteries` | Batteries | Zigbee battery % table |
@@ -55,6 +55,18 @@ Kept the curated / high-signal set; dropped raw meter internals and unused stubs
 
 - **LM / monitoring:** loadavg `34/1/6` (1м), `34/1/7` (5м), `34/1/8` (15м) — дашборд `cottage-lm-load`, алерт load15 > 2.0
 - **AI-SRV:** GPU-хост `35/1/1`–`35/1/19` — дашборд `cottage-ai-srv` (цвета °C/RPM/PWM; −1 на графиках не прячем; защита GPU 84 °C)
+
+## Расход и стоимость
+
+Оба дашборда считают расход по накопительному счётчику `32/1/59`. Месяцы и сутки начинаются по МСК.
+Расчёт стоимости использует `ENERGY_TARIFFS` и пороги из [№ 396-Р](https://ktc.mosreg.ru/download/document/14554982).
+Для стоимости за день накопление начинается с начала календарного месяца. За пределами дат, для которых
+внесены ставки, показывается только расход.
+
+Месячный итог учитывает дельту через паузу записи, если она целиком внутри месяца. При длинной паузе
+через границу месяца объём между показаниями остаётся неизвестным. Такие месяцы показаны с отметкой
+о неполных показаниях. При отрицательном скачке месячный итог
+отражает чистое изменение счётчика с отдельной отметкой. Почасовой график оставляет разрывы.
 
 ## Cursor / MCP access (elion)
 

@@ -701,6 +701,226 @@ def dashboard(title: str, uid: str, panels: list, tags: list[str], refresh="30s"
     }
 
 
+ENERGY_TIMEZONE = "Europe/Moscow"
+ENERGY_METER_GA = METER_TOTAL_GA
+ENERGY_TARIFF_SOURCE = "https://ktc.mosreg.ru/download/document/14554982"
+# The two limits and dated rates are from tables 1 and 2 of MO order 396-R.
+ENERGY_LIMIT_1 = 3900
+ENERGY_LIMIT_2 = 6000
+ENERGY_TARIFFS = (
+    ("2026-01-01", "2026-10-01", "6.29", "6.67", "6.77"),
+    ("2026-10-01", "2027-01-01", "7.46", "8.04", "10.86"),
+)
+ENERGY_VALUE = "(e.value #>> '{}')::numeric"
+ENERGY_FILTER = f"""e.house_id = 'house' AND e.ga = '{ENERGY_METER_GA}'
+    AND jsonb_typeof(e.value) IN ('number', 'string')
+    AND (e.value #>> '{{}}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'"""
+
+
+def energy_tariffs_cte():
+    rates = ",\n    ".join(
+        f"(date '{start}', date '{stop}', {first}, {second}, {third})"
+        for start, stop, first, second, third in ENERGY_TARIFFS
+    )
+    return f"""tariffs(since, until, rate1, rate2, rate3) AS (
+    VALUES {rates}
+)"""
+
+
+def energy_charge_sql(kwh):
+    return f"""CASE WHEN {kwh} >= 0 THEN
+    LEAST({kwh}, {ENERGY_LIMIT_1}) * rate1
+    + GREATEST(LEAST({kwh}, {ENERGY_LIMIT_2}) - {ENERGY_LIMIT_1}, 0) * rate2
+    + GREATEST({kwh} - {ENERGY_LIMIT_2}, 0) * rate3
+END"""
+
+
+def energy_rollup_sql(start="$__timeFrom()", stop="$__timeTo()"):
+    """Compute full monthly totals and the daily change in cumulative charges.
+
+    Start at the first intersecting Moscow month. The caller applies the visible
+    window after the charge computation. Short boundary deltas use the later
+    reading's day. A long gap inside one month still contributes to that month.
+    """
+    zone = ENERGY_TIMEZONE
+    return f"""
+WITH requested AS (
+    SELECT date_trunc('month', ({start})::timestamptz AT TIME ZONE '{zone}') AS first_month,
+           date_trunc('month', (({stop})::timestamptz - interval '1 microsecond')
+                     AT TIME ZONE '{zone}') + interval '1 month' AS after_month,
+           now() AT TIME ZONE '{zone}' AS current_local
+), bounds AS (
+    SELECT first_month, LEAST(after_month, current_local) AS end_local, current_local
+    FROM requested
+), {energy_tariffs_cte()},
+samples AS (
+    SELECT e.ts AT TIME ZONE '{zone}' AS local_ts, {ENERGY_VALUE} AS reading
+    FROM events e CROSS JOIN bounds b
+    WHERE {ENERGY_FILTER}
+      AND e.ts >= (b.first_month AT TIME ZONE '{zone}') - interval '2 hours'
+      AND e.ts < (b.end_local AT TIME ZONE '{zone}')
+), pairs AS (
+    SELECT local_ts, reading, lag(reading) OVER w AS previous,
+           lag(local_ts) OVER w AS previous_ts
+    FROM samples WINDOW w AS (ORDER BY local_ts, reading)
+), deltas AS (
+    SELECT *, local_ts::date AS day, date_trunc('month', local_ts)::date AS month,
+           local_ts - previous_ts > interval '2 hours' AS gap
+    FROM pairs
+), day_totals AS (
+    SELECT d.day, d.month, min(local_ts) AS first_sample, max(local_ts) AS last_sample,
+           sum(reading - previous) FILTER (
+               WHERE NOT gap OR date_trunc('month', previous_ts)::date = d.month
+           ) AS kwh,
+           bool_or(reading < previous) AS correction
+    FROM deltas d CROSS JOIN bounds b
+    WHERE d.local_ts >= b.first_month
+    GROUP BY d.day, d.month
+), uncertain_days AS (
+    SELECT touched.day, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month
+    FROM deltas d
+    CROSS JOIN LATERAL unnest(ARRAY[d.day, d.previous_ts::date]) AS touched(day)
+    WHERE d.gap AND d.day <> d.previous_ts::date
+    GROUP BY touched.day
+), calendar AS (
+    SELECT series::date AS day, date_trunc('month', series)::date AS month,
+           b.current_local
+    FROM bounds b CROSS JOIN LATERAL generate_series(
+        b.first_month, date_trunc('day', b.end_local - interval '1 microsecond'),
+        interval '1 day'
+    ) AS series
+), totals AS (
+    SELECT c.*, d.kwh, d.first_sample, d.last_sample, d.correction,
+           u.day IS NOT NULL AS uncertain,
+           sum(d.kwh) OVER chronological AS cumulative_kwh,
+           sum(d.kwh) OVER by_month AS net_month_kwh,
+           min(d.first_sample) OVER by_month AS first_month_sample,
+           max(d.last_sample) OVER by_month AS last_month_sample,
+           bool_or(d.correction) OVER by_month AS month_correction,
+           bool_or(u.crosses_month) OVER by_month AS month_gap
+    FROM calendar c LEFT JOIN day_totals d USING (day, month)
+    LEFT JOIN uncertain_days u ON u.day = c.day
+    WINDOW by_month AS (PARTITION BY c.month),
+           chronological AS (PARTITION BY c.month ORDER BY c.day ROWS UNBOUNDED PRECEDING)
+), quality AS (
+    SELECT t.*, CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,
+           CASE WHEN NOT uncertain AND NOT coalesce(correction, false) AND kwh >= 0
+                     AND first_sample <= day + interval '2 hours'
+                     AND last_sample >= LEAST(day + interval '1 day', current_local) - interval '2 hours'
+                THEN kwh END AS day_kwh
+    FROM totals t
+)
+SELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,
+       CASE WHEN day_kwh IS NOT NULL THEN
+           ({energy_charge_sql("cumulative_kwh")}) - ({energy_charge_sql("cumulative_kwh - day_kwh")})
+       END AS day_rub,
+       {energy_charge_sql("month_kwh")} AS month_rub,
+       CASE WHEN month_kwh IS NOT NULL THEN LEAST(month_kwh, {ENERGY_LIMIT_1}) END AS tier1_kwh,
+       CASE WHEN month_kwh IS NOT NULL THEN
+           GREATEST(LEAST(month_kwh, {ENERGY_LIMIT_2}) - {ENERGY_LIMIT_1}, 0)
+       END AS tier2_kwh,
+       CASE WHEN month_kwh IS NOT NULL THEN GREATEST(month_kwh - {ENERGY_LIMIT_2}, 0) END AS tier3_kwh,
+       CASE WHEN month_kwh IS NULL THEN 'Нет данных'
+            WHEN month_gap OR first_month_sample > month + interval '2 hours'
+              OR last_month_sample < LEAST(month + interval '1 month', current_local) - interval '2 hours'
+              THEN 'Неполные показания'
+            WHEN month_correction THEN 'Скачок счётчика'
+            WHEN month = date_trunc('month', current_local)::date THEN 'По сегодня'
+            ELSE 'Полный месяц' END AS status
+FROM quality LEFT JOIN tariffs ON month >= since AND month < until
+""".strip()
+
+
+def energy_current_month_sql():
+    sql = energy_rollup_sql("now()", "now() + interval '1 microsecond'")
+    return f"""
+SELECT now() AS time, month_kwh AS kwh, month_rub AS rub, rate1, rate2, rate3,
+       CASE WHEN month_kwh >= {ENERGY_LIMIT_2} THEN 3
+            WHEN month_kwh >= {ENERGY_LIMIT_1} THEN 2
+            WHEN month_kwh IS NOT NULL THEN 1 END AS tier,
+       CASE WHEN month_kwh < {ENERGY_LIMIT_1} THEN {ENERGY_LIMIT_1} - month_kwh
+            WHEN month_kwh < {ENERGY_LIMIT_2} THEN {ENERGY_LIMIT_2} - month_kwh END AS remaining_kwh,
+       status
+FROM ({sql}) AS rollup
+ORDER BY day DESC LIMIT 1
+""".strip()
+
+
+def energy_current_day_sql():
+    # Pick the latest sample before each boundary. Comparing counter readings
+    # includes silent intervals without assigning their consumption to an hour.
+    return f"""
+WITH boundaries AS (
+    SELECT date_trunc('day', now() AT TIME ZONE '{ENERGY_TIMEZONE}') AT TIME ZONE '{ENERGY_TIMEZONE}' AS day,
+           now() AS at
+), windows AS (
+    SELECT 0 AS offset_days, day AS start_at, at AS end_at FROM boundaries
+    UNION ALL
+    SELECT 1, day - interval '24 hours', at - interval '24 hours' FROM boundaries
+), readings AS (
+    SELECT w.offset_days, ending.kwh - initial.kwh AS kwh
+    FROM windows w
+    LEFT JOIN LATERAL (
+        SELECT {ENERGY_VALUE} AS kwh FROM events e
+        WHERE {ENERGY_FILTER} AND e.ts >= w.start_at - interval '2 hours' AND e.ts <= w.start_at
+        ORDER BY e.ts DESC LIMIT 1
+    ) initial ON true
+    LEFT JOIN LATERAL (
+        SELECT {ENERGY_VALUE} AS kwh FROM events e
+        WHERE {ENERGY_FILTER} AND e.ts >= GREATEST(w.start_at, w.end_at - interval '2 hours')
+          AND e.ts <= w.end_at
+        ORDER BY e.ts DESC LIMIT 1
+    ) ending ON true
+)
+SELECT now() AS time,
+       max(kwh) FILTER (WHERE offset_days = 0 AND kwh >= 0) AS today_kwh,
+       max(kwh) FILTER (WHERE offset_days = 1 AND kwh >= 0) AS yesterday_kwh
+FROM readings
+""".strip()
+
+
+def energy_hour_sql(today_comparison=False):
+    zone = ENERGY_TIMEZONE
+    start = (
+        f"(date_trunc('day', now() AT TIME ZONE '{zone}') - interval '1 day') AT TIME ZONE '{zone}'"
+        if today_comparison else "$__timeFrom()::timestamptz"
+    )
+    stop = "now()" if today_comparison else "LEAST(now(), $__timeTo()::timestamptz)"
+    query = f"""
+WITH clock AS (
+    SELECT ({start}) AS start_at, {stop} AS stop_at,
+           now() AT TIME ZONE '{zone}' AS local_now
+), readings AS (
+    SELECT e.ts, {ENERGY_VALUE} AS kwh FROM events e CROSS JOIN clock c
+    WHERE {ENERGY_FILTER}
+      AND e.ts >= c.start_at - interval '2 hours' AND e.ts < c.stop_at
+), pairs AS (
+    SELECT ts, kwh, lag(ts) OVER w AS previous_ts, lag(kwh) OVER w AS previous
+    FROM readings WINDOW w AS (ORDER BY ts, kwh)
+), hourly AS (
+    SELECT date_trunc('hour', ts AT TIME ZONE '{zone}') AS hour,
+           sum(kwh - previous) FILTER (
+               WHERE ts - previous_ts <= interval '2 hours' AND kwh >= previous
+           ) AS kwh
+    FROM pairs CROSS JOIN clock c
+    WHERE ts >= c.start_at
+    GROUP BY 1
+)
+"""
+    if not today_comparison:
+        return query + f'SELECT hour AT TIME ZONE \'{zone}\' AS time, kwh AS "Расход" FROM hourly ORDER BY time'
+    return query + """
+SELECT lpad(slot::text, 2, '0') || ':00' AS "Час МСК",
+       CASE WHEN slot < extract(hour FROM c.local_now) THEN today.kwh END AS "Сегодня",
+       yesterday.kwh AS "Вчера"
+FROM clock c CROSS JOIN generate_series(0, 23) AS slot
+LEFT JOIN hourly today ON today.hour = date_trunc('day', c.local_now) + slot * interval '1 hour'
+LEFT JOIN hourly yesterday ON yesterday.hour =
+    date_trunc('day', c.local_now) - interval '1 day' + slot * interval '1 hour'
+ORDER BY slot
+""".strip()
+
+
 def overview():
     global _PANEL_ID
     _PANEL_ID = 0
@@ -708,122 +928,81 @@ def overview():
     y = 0
     panels.append(nav_panel(y))
     y += 2
-    panels.append(row("Сейчас", y))
+    panels.append(row("Электроэнергия", y))
     y += 1
-
-    panels.append(
-        on_off_stat(
-            "Дом online",
-            0,
-            y,
-            3,
-            4,
-            """
-SELECT now() AS time,
-  CASE
-    WHEN online_status = 'online'
-     AND last_seen > now() - interval '3 minutes'
-    THEN 1 ELSE 0
-  END AS value
-FROM houses WHERE house_id = 'house'
-""".strip(),
-            description="ON, только если контроллер online и last_seen не старше 3 минут.",
-        )
-    )
-    panels.append(
-        on_off_stat(
-            "Автоотопление",
-            3,
-            y,
-            3,
-            4,
-            f"""
-SELECT cs.ts AS time, {CS_BOOL} AS value
+    panels.append(stat(
+        "Мощность сейчас", 0, y, 4, 4,
+        f"""SELECT cs.ts AS time, {CS_NUM} AS value
 FROM current_state cs
-WHERE cs.house_id = 'house' AND {CS_JOIN} = '1/7/1'
-""".strip(),
-            description=(
-                "GA 1/7/1 — автобалансировка тёплых полов. ON = алгоритм сам включает реле."
-            ),
-        )
+WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/1/35'""".strip(),
+        unit="watt", decimals=0, description="Активная мощность дома сейчас.",
+    ))
+    daily = stat(
+        "Расход сегодня", 4, y, 8, 4,
+        f'''SELECT today_kwh AS "Сегодня", yesterday_kwh AS "Вчера к этому времени"
+FROM ({energy_current_day_sql()}) AS totals''',
+        unit="suffix: кВт·ч", decimals=2, no_value="нет данных",
+        graph_mode="none", text_mode="value_and_name",
+        description="Сегодня и вчера от полуночи до одного и того же времени по МСК.",
     )
-    panels.append(
-        stat(
-            "Мощность сейчас",
-            6,
-            y,
-            3,
-            4,
-            f"""
-SELECT cs.ts AS time, {CS_NUM} AS value
+    daily["options"]["orientation"] = "horizontal"
+    panels.append(daily)
+    month_sql = energy_current_month_sql()
+    panels.append(stat(
+        "С начала месяца", 12, y, 6, 4,
+        f"SELECT time, kwh AS value FROM ({month_sql}) AS totals",
+        unit="suffix:kWh", decimals=2, no_value="нет данных",
+        description="Потребление с начала месяца по московскому времени.",
+    ))
+    panels.append(stat(
+        "Оценка за месяц", 18, y, 6, 4,
+        f"SELECT time, rub AS value FROM ({month_sql}) AS totals",
+        unit="currencyRUB", decimals=2, no_value="нет данных",
+        description="Оценка стоимости потребления с начала месяца по действующим тарифным ступеням.",
+    ))
+    y += 4
+    panels.append(row("Дом и показания", y))
+    y += 1
+    panels.append(on_off_stat(
+        "Дом online", 0, y, 3, 4,
+        """SELECT now() AS time,
+  CASE WHEN online_status = 'online' AND last_seen > now() - interval '3 minutes'
+  THEN 1 ELSE 0 END AS value
+FROM houses WHERE house_id = 'house'""".strip(),
+        description="ON, только если контроллер online и last_seen не старше 3 минут.",
+    ))
+    panels.append(on_off_stat(
+        "Автоотопление", 3, y, 3, 4,
+        f"""SELECT cs.ts AS time, {CS_BOOL} AS value
 FROM current_state cs
-WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/1/35'
-""".strip(),
-            unit="watt",
-            decimals=0,
-            description=(
-                "Total P — активная мощность (сколько реально потребляем прямо сейчас), Вт."
-            ),
-        )
-    )
-    panels.append(
-        meter_stat("Показания счётчика", 9, y, 5, 4)
-    )
-    panels.append(
-        stat(
-            "За сутки",
-            14,
-            y,
-            3,
-            4,
-            f"""
-SELECT cs.ts AS time, {CS_NUM} AS value
+WHERE cs.house_id = 'house' AND {CS_JOIN} = '1/7/1'""".strip(),
+        description="GA 1/7/1 — автобалансировка тёплых полов.",
+    ))
+    panels.append(stat(
+        "Улица", 6, y, 3, 4,
+        f"""SELECT cs.ts AS time, {CS_NUM} AS value
 FROM current_state cs
-WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/1/58'
-""".strip(),
-            unit="suffix:kWh",
-            decimals=2,
-            description="Потребление за текущие сутки, кВт·ч.",
-        )
-    )
-    panels.append(
-        stat(
-            "Улица",
-            17,
-            y,
-            2,
-            4,
-            f"""
-SELECT cs.ts AS time, {CS_NUM} AS value
+WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/5/1'""".strip(),
+        unit="celsius", decimals=1, description="Температура снаружи.",
+    ))
+    panels.append(meter_stat("Показания счётчика", 9, y, 5, 4))
+    panels.append(stat(
+        "Показание обновлено · МСК", 14, y, 5, 4,
+        f"""SELECT to_char(cs.ts AT TIME ZONE '{ENERGY_TIMEZONE}', 'DD.MM HH24:MI') AS value
 FROM current_state cs
-WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/5/1'
-""".strip(),
-            unit="celsius",
-            decimals=1,
-            description="Температура снаружи.",
-        )
-    )
-    panels.append(
-        stat(
-            "PF (коэф. мощности)",
-            19,
-            y,
-            5,
-            4,
-            f"""
-SELECT cs.ts AS time, {CS_NUM} AS value
+WHERE cs.house_id = 'house' AND {CS_JOIN} = '{METER_TOTAL_GA}'""".strip(),
+        graph_mode="none", text_mode="value", no_value="нет данных",
+        description="Время последнего полученного показания счётчика 32/1/59.",
+    ))
+    panels.append(stat(
+        "Свет включён, шт", 19, y, 5, 4,
+        f"""SELECT now() AS time, count(*) AS value
 FROM current_state cs
-WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/1/38'
-""".strip(),
-            decimals=2,
-            description=(
-                "PF = Power Factor (коэффициент мощности). "
-                "Показывает, насколько эффективно используется ток: 1.0 — идеально, "
-                "ниже ~0.9 — много реактивной нагрузки (насосы, блоки питания). "
-                "Не путать с потреблением кВт·ч."
-            ),
-        )
-    )
+WHERE cs.house_id = 'house' AND {CS_JOIN} LIKE '1/2/%'
+  AND lower(cs.value #>> '{{}}') IN ('true','t','1')""".strip(),
+        decimals=0, no_value="нет данных",
+        description="Сколько статусов света 1/2/* сейчас в положении ON.",
+    ))
     y += 4
 
     panels.append(
@@ -937,108 +1116,173 @@ ORDER BY room
         )
     )
 
-    return dashboard(
+    result = dashboard(
         "Cottage — Overview",
         "cottage-overview",
         panels,
         ["cottage", "overview"],
     )
+    result["timezone"] = "Europe/Moscow"
+    return result
 
 
 def energy():
     global _PANEL_ID
     _PANEL_ID = 0
-    panels = []
-    y = 0
-    panels.append(nav_panel(y))
-    y += 2
-    panels.append(row("Мгновенные / счётчик", y))
-    y += 1
+    panels = [nav_panel(0), row("С начала месяца · МСК", 2)]
+    month_sql = energy_current_month_sql()
+    for x, title, columns, unit, description in (
+        (0, f"Расход · первый порог {ENERGY_LIMIT_1:,} кВт·ч".replace(",", " "),
+         "kwh", "suffix: кВт·ч", "Расход с начала месяца по накопительному счётчику."),
+        (6, "До следующего диапазона", "remaining_kwh", "suffix: кВт·ч",
+         "Остаток до следующего порога по МСК. У третьего диапазона верхней границы нет."),
+        (12, "Оценка за месяц по сегодня", "rub", "currencyRUB",
+         "Оценка по показаниям счётчика и ставкам каждого диапазона."),
+    ):
+        panels.append(stat(
+            title, x, 3, 6, 4, f"SELECT {columns} AS value FROM ({month_sql}) AS m",
+            unit=unit, decimals=1 if unit != "currencyRUB" else 2,
+            graph_mode="none", no_value="—", description=description,
+        ))
+    tariff = stat(
+        "Ставка за следующий кВт·ч", 18, 3, 6, 4,
+        f"""SELECT CASE tier WHEN 2 THEN rate2 WHEN 3 THEN rate3 ELSE rate1 END AS value
+FROM ({month_sql}) AS m""",
+        unit="suffix: ₽/кВт·ч", decimals=2, graph_mode="none", no_value="Нет ставки",
+        description="Одноставочный сельский тариф Московской области. В истории ставок указаны обе даты действия.",
+    )
+    tariff["fieldConfig"]["defaults"]["links"] = [{
+        "title": "История ставок и порогов · № 396-Р",
+        "url": ENERGY_TARIFF_SOURCE,
+        "targetBlank": True,
+    }]
+    panels.append(tariff)
+    controls = panel_common("", "text", 0, 7, 24, 2)
+    controls.pop("datasource", None)
+    controls["transparent"] = True
+    controls["options"] = {
+        "mode": "markdown",
+        "content": (
+            "[Текущий месяц](/grafana/d/cottage-energy/?from=now/M&to=now) · "
+            "[Последние 12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now) · "
+            f"[История ставок и порогов · № 396-Р]({ENERGY_TARIFF_SOURCE})"
+        ),
+    }
+    panels.append(controls)
 
-    # Prominent meter reading for utilities (32/1/59)
-    panels.append(meter_stat("Показания счётчика (для ЖКХ)", 0, y, 8, 5))
-
-    specs = [
-        (
-            "Total P",
-            "32/1/35",
-            "watt",
-            0,
-            "Активная мощность — реальное потребление сейчас, Вт (то, за что платим по сути).",
-        ),
-        (
-            "Total Q",
-            "32/1/36",
-            None,
-            0,
-            "Реактивная мощность, вар. Не учитывается в кВт·ч, но нагружает сеть (двигатели, ИБП).",
-        ),
-        (
-            "Total S",
-            "32/1/37",
-            "voltamp",
-            0,
-            "Полная мощность S = √(P²+Q²), ВА. Сколько «тянет» сеть с учётом реактивной части.",
-        ),
-        (
-            "PF",
-            "32/1/38",
-            None,
-            2,
-            "Power Factor — коэффициент мощности (P/S). "
-            "1.0 = идеально; ниже 0.9 — много реактивной нагрузки.",
-        ),
-        (
-            "Частота",
-            "32/1/7",
-            "hertz",
-            1,
-            "Частота сети, Гц. Норма ~50 Гц.",
-        ),
-        (
-            "Час",
-            "32/1/57",
-            "suffix:kWh",
-            3,
-            "Энергия за текущий час, кВт·ч.",
-        ),
-        (
-            "Сутки",
-            "32/1/58",
-            "suffix:kWh",
-            2,
-            "Энергия за текущие сутки, кВт·ч.",
-        ),
-        (
-            "AP energy 32/1/39",
-            "32/1/39",
-            "suffix:kWh",
-            2,
-            "Другой регистр счётчика (Total AP energy). Для ЖКХ используем 32/1/59 сверху.",
-        ),
-    ]
-    # 8 specs in 2 rows under the big meter? Put them to the right of meter in 2x4
-    for i, (title, ga, unit, dec, desc) in enumerate(specs):
-        col = 8 + (i % 4) * 4
-        row_y = y + (i // 4) * 5
-        panels.append(
-            stat(
-                title,
-                col,
-                row_y,
-                4,
-                5,
-                f"""
-SELECT cs.ts AS time, {CS_NUM} AS value
-FROM current_state cs
-WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'
-""".strip(),
-                unit=unit,
-                decimals=dec,
-                description=desc,
-            )
+    rollup = energy_rollup_sql()
+    daily_filter = f"""
+WHERE d.day >= ($__timeFrom()::timestamptz AT TIME ZONE '{ENERGY_TIMEZONE}')::date
+  AND d.day <= ($__timeTo()::timestamptz AT TIME ZONE '{ENERGY_TIMEZONE}')::date
+"""
+    daily = (
+        ("Расход по дням", "day_kwh", "кВт·ч", "suffix: кВт·ч"),
+        ("Оценка стоимости по дням", "day_rub", "₽", "currencyRUB"),
+    )
+    panels.append(row("Дни выбранного периода", 9))
+    for index, (title, field, label, unit) in enumerate(daily):
+        panel = timeseries(
+            title, index * 12, 10, 12, 8,
+            f"""SELECT d.day::timestamp AT TIME ZONE '{ENERGY_TIMEZONE}' AS time,
+       round(d.{field}, 2) AS "{label}"
+FROM ({rollup}) AS d {daily_filter} ORDER BY 1""",
+            unit=unit, description=(
+                "Границы суток по МСК. Пустой день означает неполные показания или скачок счётчика."
+                if field == "day_kwh" else
+                "Начисление за сутки по накоплению с начала месяца. Пустой день означает неполные данные."
+            ),
         )
-    y += 10
+        panel["fieldConfig"]["defaults"]["custom"].update(
+            {"drawStyle": "bars", "fillOpacity": 75, "spanNulls": False, "lineWidth": 0}
+        )
+        panel["options"]["legend"]["showLegend"] = False
+        panels.append(panel)
+
+    panels.append(row("По месяцам", 18))
+    monthly = f"""SELECT DISTINCT month, month_kwh, month_rub, tier1_kwh, tier2_kwh, tier3_kwh, status
+FROM ({rollup}) AS rollup"""
+    month_chart = panel_common("Расход по диапазонам", "barchart", 0, 19, 13, 9)
+    month_chart["targets"] = [sql_target("A", f"""
+SELECT to_char(month, 'YYYY-MM') AS "Месяц",
+       round(tier1_kwh, 1) AS "Диапазон 1", round(tier2_kwh, 1) AS "Диапазон 2",
+       round(tier3_kwh, 1) AS "Диапазон 3"
+FROM ({monthly}) AS m ORDER BY month
+""".strip(), fmt="table")]
+    month_chart["fieldConfig"] = {
+        "defaults": {"min": 0, "unit": "suffix: кВт·ч"},
+        "overrides": [
+            {"matcher": {"id": "byName", "options": f"Диапазон {tier}"},
+             "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": color}}]}
+            for tier, color in enumerate(("blue", "orange", "red"), start=1)
+        ],
+    }
+    month_chart["options"] = {
+        "xField": "Месяц", "stacking": "normal", "groupWidth": 0.72,
+        "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
+        "tooltip": {"mode": "multi", "sort": "none"},
+    }
+    panels.append(month_chart)
+    monthly_table = table(
+        "Месяцы · расход и оценка", 13, 19, 11, 9,
+        f"""
+SELECT to_char(month, 'YYYY-MM') AS "Месяц", round(month_kwh, 1) AS "кВт·ч",
+       round(month_rub, 2) AS "Оценка ₽",
+       round(month_rub / nullif(month_kwh, 0), 2) AS "₽/кВт·ч", status AS "Показания"
+FROM ({monthly}) AS m ORDER BY month DESC
+""".strip(),
+        description="Берутся целые календарные месяцы, пересекающие выбранный период. Текущий месяц посчитан по сегодня.",
+        field_config={
+            "defaults": {"noValue": "—"},
+            "overrides": [
+                {"matcher": {"id": "byName", "options": field},
+                 "properties": [{"id": "custom.width", "value": width}]}
+                for field, width in (("Месяц", 86), ("кВт·ч", 78), ("Оценка ₽", 98), ("₽/кВт·ч", 87))
+            ],
+        },
+    )
+    panels.append(monthly_table)
+
+    panels.append(row("Почасовой расход", 28))
+    compare = panel_common("Сегодня и вчера · завершённые часы МСК", "barchart", 0, 29, 12, 8)
+    compare["targets"] = [sql_target("A", energy_hour_sql(today_comparison=True), fmt="table")]
+    compare["description"] = "Текущий неполный час исключён из сравнения. Вчерашний расход виден за полные сутки."
+    compare["fieldConfig"] = {"defaults": {"unit": "suffix: кВт·ч", "min": 0}}
+    compare["options"] = {
+        "xField": "Час МСК", "stacking": "none", "groupWidth": 0.82,
+        "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
+        "tooltip": {"mode": "multi", "sort": "none"},
+    }
+    panels.append(compare)
+    hourly = timeseries(
+        "Расход по часам", 12, 29, 12, 8, energy_hour_sql(),
+        unit="suffix: кВт·ч", description=(
+            "Дельты между близкими показаниями. Время расхода в паузах дольше двух часов неизвестно."
+        ), span_nulls_ms=False,
+    )
+    hourly["timeFrom"] = "24h"
+    hourly["fieldConfig"]["defaults"]["custom"].update(
+        {"drawStyle": "bars", "fillOpacity": 75, "spanNulls": False, "lineWidth": 0}
+    )
+    panels.append(hourly)
+
+    y = 37
+    panels.append(row("Диагностика сети", y))
+    y += 1
+    diagnostic = (
+        ("Мощность активная", "32/1/35", "watt", 0),
+        ("Мощность реактивная", "32/1/36", "suffix: вар", 0),
+        ("Мощность полная", "32/1/37", "voltamp", 0),
+        ("Коэффициент мощности", "32/1/38", None, 2),
+        ("Частота", "32/1/7", "hertz", 1),
+    )
+    for x, (title, ga, unit, decimals) in zip((0, 5, 10, 15, 20), diagnostic):
+        panels.append(stat(
+            title, x, y, 4 if x == 20 else 5, 4,
+            f"""SELECT cs.ts AS time, {CS_NUM} AS value
+FROM current_state cs WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'""",
+            unit=unit, decimals=decimals, graph_mode="none",
+        ))
+    y += 4
 
     panels.append(row("Мощность", y))
     y += 1
@@ -1137,34 +1381,25 @@ GROUP BY 1 ORDER BY 1
     )
     y += 7
 
-    panels.append(row("Потребление", y))
-    y += 1
-    panels.append(
-        timeseries(
-            "Потребление за час (kWh)",
-            0,
-            y,
-            24,
-            7,
-            f"""
-SELECT
-  $__timeGroupAlias(e.ts, $__interval),
-  avg({NUM}) AS "Hour kWh"
-FROM events e
-WHERE e.house_id = 'house' AND e.ga = '32/1/57' AND $__timeFilter(e.ts)
-GROUP BY 1 ORDER BY 1
-""".strip(),
-            unit="suffix:kWh",
-            description="Энергия за час, кВт·ч.",
-        )
+    result = dashboard(
+        "Cottage — Electricity", "cottage-energy", panels, ["cottage", "energy", "electricity"],
+        refresh="1m",
     )
-
-    return dashboard(
-        "Cottage — Electricity",
-        "cottage-energy",
-        panels,
-        ["cottage", "energy", "electricity"],
-    )
+    result["timezone"] = ENERGY_TIMEZONE
+    result["time"] = {"from": "now/M", "to": "now"}
+    result["annotations"]["list"].append({
+        "name": "Изменение сельского тарифа",
+        "enable": True, "iconColor": "orange",
+        "datasource": DS,
+        "target": {
+            "refId": "Tariff", "rawQuery": True, "format": "table",
+            "rawSql": f"""WITH {energy_tariffs_cte()}
+SELECT since::timestamp AT TIME ZONE '{ENERGY_TIMEZONE}' AS time,
+       format('Сельский тариф: %s / %s / %s ₽/кВт·ч', rate1, rate2, rate3) AS text
+FROM tariffs WHERE $__timeFilter(since::timestamp AT TIME ZONE '{ENERGY_TIMEZONE}')""",
+        },
+    })
+    return result
 
 
 def climate():
