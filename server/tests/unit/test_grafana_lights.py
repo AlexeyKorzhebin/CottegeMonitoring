@@ -94,3 +94,54 @@ def test_postgres_state_intervals_and_ties():
     for row in json.loads(result.stdout):
         assert tuple(row[k] for k in ["seconds", "known_on_seconds", "unknown_seconds"]) == expected.pop(row["room"])
     assert not expected
+
+
+def test_snapshot_disagreement_marks_unknown_until_observation():
+    """A later OFF observation cannot invent a switching time in event history."""
+    import json
+    import os
+    import subprocess
+    import pytest
+    host = os.getenv("COTTAGE_GRAFANA_SQL_TEST_HOST")
+    if not host:
+        pytest.skip("set COTTAGE_GRAFANA_SQL_TEST_HOST for read-only PostgreSQL smoke")
+    g = generator()
+    fixture = """event_rows(house_id,ga,ts,value) AS (VALUES
+      ('house','1/2/11','2019-12-31'::timestamptz,'false'::jsonb),
+      ('house','1/2/11','2020-01-01 00:30:00'::timestamptz,'true'::jsonb)),
+    current_state(house_id,ga,ts,value,server_received_ts) AS (VALUES
+      ('house','1-2-11','2020-01-01 02:00:00'::timestamptz,'false'::jsonb,
+       '2020-01-01 02:00:01'::timestamptz)), """
+    def query(start, end, history=False, recovered=False):
+        event_fixture = "events AS (SELECT *, NULL::text AS type, '{}'::jsonb AS raw_json FROM event_rows"
+        if recovered:
+            event_fixture += """ UNION ALL SELECT 'house','1/2/11',
+              '2020-01-01 01:30:00'::timestamptz,'false'::jsonb,'state_observation',
+              '{"source":"lm_object_metadata_recovery"}'::jsonb"""
+        event_fixture += "), "
+        sql = (g._light_history_sql if history else g._light_hours_sql)([("Гостевая", "1/2/11")])
+        sql = sql.replace("$__timeFrom()", f"'2020-01-01 {start}'")
+        sql = sql.replace("$__timeTo()", f"'2020-01-01 {end}'")
+        sql = sql.replace("WITH bounds", "WITH " + fixture + event_fixture + "bounds", 1)
+        result = subprocess.run(
+            ["ssh", host, "sudo", "-nu", "postgres", "psql", "-XqAt",
+             "-v", "ON_ERROR_STOP=1", "-d", "cottage_monitoring"],
+            input="BEGIN READ ONLY; SET LOCAL ROLE cottage_grafana;\n"
+                  + "SELECT json_agg(x) FROM (" + sql + ") x;\nROLLBACK;",
+            text=True, capture_output=True, check=True)
+        return json.loads(result.stdout)
+    # A future observation invalidates only the uncertain final event tail.
+    assert query("00:00:00", "00:20:00")[0]["seconds"] == 0
+    row = query("00:30:00", "01:00:00")[0]
+    assert (row["seconds"], row["unknown_seconds"]) == (None, 1800)
+    assert [r["value"] for r in query("00:30:00", "01:00:00", history=True)] == [-1, -1]
+    # The crossing is unknown; only the observation onward is definitely OFF.
+    row = query("01:00:00", "03:00:00")[0]
+    assert (row["seconds"], row["known_on_seconds"], row["unknown_seconds"]) == (None, 0, 3600)
+    assert [r["value"] for r in query("01:00:00", "03:00:00", history=True)] == [-1, 0, 0]
+    assert query("02:30:00", "03:00:00")[0]["seconds"] == 0
+
+    # Recovered observations preserve earlier events and the confirmed OFF start.
+    assert [r["value"] for r in query("00:00:00", "03:00:00", history=True, recovered=True)] == [0, -1, 0, 0]
+    assert query("01:00:00", "01:15:00", recovered=True)[0]["unknown_seconds"] == 900
+    assert query("01:45:00", "02:00:00", recovered=True)[0]["seconds"] == 0

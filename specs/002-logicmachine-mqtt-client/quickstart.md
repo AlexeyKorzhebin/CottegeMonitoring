@@ -255,6 +255,12 @@ ssh root@192.168.100.130 "ps w | grep scripting-resident"
 | `cm-client/scripts/create-ai-srv-objects.lua` | одноразовый user-script: 19 объектов `35/1/1`–`35/1/19` | FTP → `data/cottage-monitoring/` + `.lp` `dofile` |
 | `cm-client/scripts/mqtt_listen.lua` | resident **id=4** (`mqtt_listen`) | `db:update('scripting', { script = code }, { id = 4 })` + respawn |
 
+Розетка AI-SRV публикует JSON в LAN-топик `zigbee2mqtt/AI-SRV Switcher` (с пробелом).
+Resident 4 передаёт `power` (Вт), `current` (А), `voltage` (В) и `energy` (кВт·ч)
+в объекты `35/1/20`–`35/1/23` соответственно. Обратная связь `state` обновляет `32/6/6`.
+После установки дождитесь следующей публикации Zigbee2MQTT и проверьте новые строки
+по всем четырём адресам в `events`. Периодический снимок `current_state` имеет собственную дату.
+
 `mqtt_listen` подписан на LAN MQTT `cooler-arduino/alex-neuro` и `cooler-arduino/alex-neuro/availability` (брокер `192.168.100.130:1883`). Это **не** облачные топики `cm/house` — в облако значения уходят через `knx_check` (`grp.update` для Zigbee JSON, иначе температура не освежает `updatetime` и полы уходят в fallback, R-029).
 
 AI-SRV `35/1/*`: `ai_knx` + `AI_SRV_MIN_INTERVAL=15` (skip unchanged; changed — не чаще 15 с на GA). Availability `35/1/1` и `apply_ai_srv_offline_numerics` — `force`, без 15 с. Zigbee/JSON — `knx_check` = `grp.update` (нужен `updatetime` на температуре даже когда число то же; иначе fallback полов, R-029). DRM88-строки — `grp.checkupdate`.

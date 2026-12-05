@@ -23,7 +23,9 @@ LIGHTS_NOW_DESC = (
 LIGHTS_HISTORY_DESC = (
     "Строб: жёлтый = ВКЛ, тёмный = выкл. Ширина полосы = сколько горел. "
     "Наведите курсор — длительность интервала. Серый = нет достоверных показаний. "
-    "События с одинаковым временем объединены; противоречивые показания отмечены серым."
+    "События с одинаковым временем объединены; противоречивые показания отмечены серым. "
+    "Если более новый снимок расходится с журналом, время переключения неизвестно: "
+    "хвост до снимка серый, после снимка показано наблюдавшееся состояние."
 )
 LIGHT_ICON_ON = (
     "https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png"
@@ -488,7 +490,9 @@ def _light_state_ctes(rooms: list[tuple[str, str]], *, selected_rooms=False) -> 
     room_names = _climate_ga_rooms() if selected_rooms else {}
     gas = ", ".join(f"('{ga}', '{room_names.get(ga, name)}')" for name, ga in rooms)
     room_filter = "WHERE room IN (${climate_room:sqlstring})" if selected_rooms else ""
-    return f"""bounds AS NOT MATERIALIZED (
+    light_status = bool(rooms) and all(ga.startswith("1/2/") for _, ga in rooms)
+    states_name = "base_states" if light_status else "states"
+    sql = f"""bounds AS NOT MATERIALIZED (
   SELECT $__timeFrom()::timestamptz AS lo,
          greatest($__timeFrom()::timestamptz, least(now(), $__timeTo()::timestamptz)) AS hi
 ), requested AS (SELECT ga FROM (VALUES {gas}) rooms(ga, room) {room_filter}), raw AS (
@@ -512,11 +516,66 @@ def _light_state_ctes(rooms: list[tuple[str, str]], *, selected_rooms=False) -> 
     WHEN lower(value #>> '{{}}') IN ('true','t','1') THEN 1
     WHEN lower(value #>> '{{}}') IN ('false','f','0') THEN 0
   END AS state FROM raw
-), states AS (
+), {states_name} AS (
   SELECT ts, ga, CASE WHEN count(state) = count(*) AND min(state) = max(state)
                      THEN min(state) END AS state
   FROM decoded WHERE source = latest_source GROUP BY ts, ga
 )"""
+    # A controller snapshot is an observation, not a recovered switching event.
+    # A later contradictory snapshot can invalidate the last event's tail, even
+    # in a historical window; its value is never backdated. Preserve all earlier
+    # event intervals. Relay history stays events-only.
+    if light_status:
+        sql += """, recovered_observations AS MATERIALIZED (
+  SELECT g.ga, obs.ts, (SELECT prev.ts FROM events prev WHERE prev.house_id = 'house'
+    AND prev.ga = g.ga AND prev.ts < obs.ts ORDER BY prev.ts DESC LIMIT 1) AS prior_ts
+  FROM requested g CROSS JOIN bounds b
+  CROSS JOIN LATERAL (
+    SELECT e.ts FROM events e
+    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts > b.lo
+      AND e.ts <= coalesce((SELECT nxt.ts FROM events nxt WHERE nxt.house_id = 'house'
+        AND nxt.ga = g.ga AND nxt.ts >= b.hi ORDER BY nxt.ts LIMIT 1), b.hi)
+      AND e.type = 'state_observation' AND e.raw_json ->> 'source' = 'lm_object_metadata_recovery'
+    OFFSET 0
+  ) obs
+), event_states AS (
+  SELECT s.ts, s.ga, CASE WHEN EXISTS (
+    SELECT 1 FROM recovered_observations o
+    WHERE o.ga = s.ga AND s.ts = greatest(b.lo, coalesce(o.prior_ts, b.lo))
+  ) THEN NULL ELSE s.state END AS state
+  FROM base_states s CROSS JOIN bounds b
+), snapshots AS (
+  SELECT g.ga, cs.ts, CASE
+    WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1
+    WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 0
+  END AS state, last.ts AS last_state_ts, last.state AS last_state
+  FROM requested g CROSS JOIN bounds b
+  JOIN LATERAL (
+    SELECT cs.ts, cs.value FROM current_state cs
+    WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = g.ga
+    ORDER BY cs.ts DESC, cs.server_received_ts DESC LIMIT 1
+  ) cs ON true
+  JOIN LATERAL (
+    SELECT ts, state FROM event_states s WHERE s.ga = g.ga ORDER BY ts DESC LIMIT 1
+  ) last ON true
+  JOIN LATERAL (
+    SELECT max(e.ts) AS ts FROM events e WHERE e.house_id = 'house' AND e.ga = g.ga
+      AND e.ts < greatest(cs.ts, b.hi)
+  ) latest_event ON true
+  WHERE cs.ts > coalesce(latest_event.ts, '-infinity'::timestamptz)
+    AND coalesce(latest_event.ts, '-infinity'::timestamptz) < b.hi
+), discrepancies AS (
+  SELECT * FROM snapshots WHERE state IS NOT NULL AND state IS DISTINCT FROM last_state
+), states AS (
+  SELECT s.ts, s.ga, CASE
+    WHEN d.ga IS NOT NULL AND s.ts = d.last_state_ts
+      THEN CASE WHEN d.ts <= b.lo THEN d.state END
+    ELSE s.state END AS state
+  FROM event_states s CROSS JOIN bounds b LEFT JOIN discrepancies d ON d.ga = s.ga
+  UNION ALL
+  SELECT d.ts, d.ga, d.state FROM discrepancies d CROSS JOIN bounds b WHERE d.ts > b.lo AND d.ts < b.hi
+)"""
+    return sql
 
 
 def _light_history_sql(rooms: list[tuple[str, str]], *, selected_rooms=False) -> str:

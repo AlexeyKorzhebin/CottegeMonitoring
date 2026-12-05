@@ -57,6 +57,22 @@ local function knx_check(ga, value)
   grp.update(ga, value)
 end
 
+local plug_topic = 'zigbee2mqtt/AI-SRV Switcher'
+local plug_measurements = {
+  power = '35/1/20', current = '35/1/21', voltage = '35/1/22', energy = '35/1/23',
+}
+
+local function apply_plug_report(report)
+  if type(report) ~= 'table' then return end
+  for field, ga in pairs(plug_measurements) do
+    local value = report[field]
+    if type(value) == 'number' and value >= 0 then knx_check(ga, value) end
+  end
+  if report.state == 'ON' or report.state == 'OFF' then
+    grp.checkupdate('32/6/6', report.state == 'ON')
+  end
+end
+
 -- force=true: availability / offline, skip interval.
 local function ai_knx(ga, value, force)
   local now = os.time()
@@ -222,6 +238,7 @@ if not mclient then
         ['zigbee2mqtt/Backlight_kitchen_table'] = {state = {addr = '1/2/19', convert_func = OnOff2Bool }},
         ['zigbee2mqtt/T-Lamp'] = {state = {addr = '1/2/20', convert_func = OnOff2Bool }},
         ['zigbee2mqtt/Movie_Projector'] = {state = {addr = '32/6/3', convert_func = OnOff2Bool }},
+        [plug_topic] = 'ai_plug_report',
         
         ['zigbee2mqtt/sensor_1_temp_hum_server_room_fl1'] = {temperature = "33/1/1", humidity = "33/1/2", battery = "33/1/3"},
         ['zigbee2mqtt/sensor_2_temp_hum_bedroom_fl1'] = {temperature = "33/1/4", humidity = "33/1/5", battery = "33/1/6"},
@@ -283,6 +300,10 @@ if not mclient then
     end
     
     mclient.ON_MESSAGE = function(mid, topic, data)
+        if topic == plug_topic then
+          apply_plug_report(json.pdecode(data))
+          return
+        end
         if topic == 'cooler-arduino/alex-neuro/availability' then
           local online = (data == 'online')
           ai_knx('35/1/1', online, true)
