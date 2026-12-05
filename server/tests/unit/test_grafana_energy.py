@@ -70,3 +70,15 @@ WHERE day = date '2026-10-02';
         "2026-10-01|6001|45988.86",
         "2026-10-02|1550.00",
     ]
+
+
+def test_daily_dates_and_month_history_use_their_own_granularity():
+    panels = {panel["title"]: panel for panel in load_generator().energy()["panels"]}
+    for title in ("Расход по дням", "Оценка стоимости по дням"):
+        assert panels[title]["type"] == "barchart"
+        assert panels[title]["options"]["xField"] == "Дата МСК"
+        assert panels[title]["targets"][0]["format"] == "table"
+    for title in ("Расход по диапазонам", "Месяцы · расход и оценка"):
+        sql = panels[title]["targets"][0]["rawSql"]
+        assert "$__timeFrom()" not in sql
+        assert "interval '11 months'" in sql

@@ -1142,13 +1142,13 @@ def energy():
         panels.append(stat(
             title, x, 3, 6, 4, f"SELECT {columns} AS value FROM ({month_sql}) AS m",
             unit=unit, decimals=1 if unit != "currencyRUB" else 2,
-            graph_mode="none", no_value="—", description=description,
+            graph_mode="none", color_mode="none", no_value="—", description=description,
         ))
     tariff = stat(
         "Ставка за следующий кВт·ч", 18, 3, 6, 4,
         f"""SELECT CASE tier WHEN 2 THEN rate2 WHEN 3 THEN rate3 ELSE rate1 END AS value
 FROM ({month_sql}) AS m""",
-        unit="suffix: ₽/кВт·ч", decimals=2, graph_mode="none", no_value="Нет ставки",
+        unit="suffix: ₽/кВт·ч", decimals=2, graph_mode="none", color_mode="none", no_value="Нет ставки",
         description="Одноставочный сельский тариф Московской области. В истории ставок указаны обе даты действия.",
     )
     tariff["fieldConfig"]["defaults"]["links"] = [{
@@ -1173,34 +1173,47 @@ FROM ({month_sql}) AS m""",
     rollup = energy_rollup_sql()
     daily_filter = f"""
 WHERE d.day >= ($__timeFrom()::timestamptz AT TIME ZONE '{ENERGY_TIMEZONE}')::date
-  AND d.day <= ($__timeTo()::timestamptz AT TIME ZONE '{ENERGY_TIMEZONE}')::date
+  AND d.day <= (($__timeTo()::timestamptz - interval '1 microsecond')
+               AT TIME ZONE '{ENERGY_TIMEZONE}')::date
 """
     daily = (
-        ("Расход по дням", "day_kwh", "кВт·ч", "suffix: кВт·ч"),
-        ("Оценка стоимости по дням", "day_rub", "₽", "currencyRUB"),
+        ("Расход по дням", "day_kwh", "кВт·ч", "suffix: кВт·ч", "blue"),
+        ("Оценка стоимости по дням", "day_rub", "₽", "currencyRUB", "green"),
     )
-    panels.append(row("Дни выбранного периода", 9))
-    for index, (title, field, label, unit) in enumerate(daily):
-        panel = timeseries(
-            title, index * 12, 10, 12, 8,
-            f"""SELECT d.day::timestamp AT TIME ZONE '{ENERGY_TIMEZONE}' AS time,
+    panels.append(row("Календарные дни · МСК", 9))
+    for index, (title, field, label, unit, color) in enumerate(daily):
+        panel = panel_common(title, "barchart", index * 12, 10, 12, 8)
+        panel["targets"] = [sql_target("A", f"""
+SELECT to_char(d.day, 'DD.MM.YYYY') AS "Дата МСК",
        round(d.{field}, 2) AS "{label}"
-FROM ({rollup}) AS d {daily_filter} ORDER BY 1""",
-            unit=unit, description=(
-                "Границы суток по МСК. Пустой день означает неполные показания или скачок счётчика."
-                if field == "day_kwh" else
-                "Начисление за сутки по накоплению с начала месяца. Пустой день означает неполные данные."
-            ),
+FROM ({rollup}) AS d {daily_filter} ORDER BY d.day
+""".strip(), fmt="table")]
+        panel["description"] = (
+            "Выбранный интервал определяет даты. Каждый столбик показывает календарные сутки по МСК. "
+            "Сегодня — расход по текущее время. Пропуск означает неполные показания или скачок счётчика."
         )
-        panel["fieldConfig"]["defaults"]["custom"].update(
-            {"drawStyle": "bars", "fillOpacity": 75, "spanNulls": False, "lineWidth": 0}
-        )
-        panel["options"]["legend"]["showLegend"] = False
+        if field == "day_rub":
+            panel["description"] += " Ставка зависит от расхода с начала месяца."
+        panel["fieldConfig"] = {"defaults": {
+            "min": 0, "unit": unit, "decimals": 2,
+            "color": {"mode": "fixed", "fixedColor": color},
+        }}
+        panel["options"] = {
+            "xField": "Дата МСК", "xTickLabelSpacing": 200, "groupWidth": 0.55,
+            "showValue": "never",
+            "legend": {"showLegend": False},
+            "tooltip": {"mode": "single"},
+        }
         panels.append(panel)
 
-    panels.append(row("По месяцам", 18))
+    panels.append(row("История · 12 месяцев", 18))
+    stop = "LEAST($__timeTo()::timestamptz, now())"
+    history_start = f"""(date_trunc('month', ({stop} - interval '1 microsecond')
+                                     AT TIME ZONE '{ENERGY_TIMEZONE}') - interval '11 months')
+                        AT TIME ZONE '{ENERGY_TIMEZONE}'"""
+    history_rollup = energy_rollup_sql(history_start, stop)
     monthly = f"""SELECT DISTINCT month, month_kwh, month_rub, tier1_kwh, tier2_kwh, tier3_kwh, status
-FROM ({rollup}) AS rollup"""
+FROM ({history_rollup}) AS rollup"""
     month_chart = panel_common("Расход по диапазонам", "barchart", 0, 19, 13, 9)
     month_chart["targets"] = [sql_target("A", f"""
 SELECT to_char(month, 'YYYY-MM') AS "Месяц",
@@ -1216,8 +1229,9 @@ FROM ({monthly}) AS m ORDER BY month
             for tier, color in enumerate(("blue", "orange", "red"), start=1)
         ],
     }
+    month_chart["description"] = "Двенадцать календарных месяцев до конца выбранного периода. Октябрь 2026 — смена ставок."
     month_chart["options"] = {
-        "xField": "Месяц", "stacking": "normal", "groupWidth": 0.72,
+        "xField": "Месяц", "stacking": "normal", "groupWidth": 0.72, "showValue": "never",
         "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
         "tooltip": {"mode": "multi", "sort": "none"},
     }
@@ -1230,13 +1244,19 @@ SELECT to_char(month, 'YYYY-MM') AS "Месяц", round(month_kwh, 1) AS "кВт
        round(month_rub / nullif(month_kwh, 0), 2) AS "₽/кВт·ч", status AS "Показания"
 FROM ({monthly}) AS m ORDER BY month DESC
 """.strip(),
-        description="Берутся целые календарные месяцы, пересекающие выбранный период. Текущий месяц посчитан по сегодня.",
+        description="Двенадцать календарных месяцев до конца выбранного периода. Текущий месяц посчитан по сегодня.",
         field_config={
             "defaults": {"noValue": "—"},
             "overrides": [
                 {"matcher": {"id": "byName", "options": field},
-                 "properties": [{"id": "custom.width", "value": width}]}
-                for field, width in (("Месяц", 86), ("кВт·ч", 78), ("Оценка ₽", 98), ("₽/кВт·ч", 87))
+                 "properties": [
+                     {"id": "custom.width", "value": width},
+                     *([{"id": "decimals", "value": decimals}] if decimals is not None else []),
+                 ]}
+                for field, width, decimals in (
+                    ("Месяц", 86, None), ("кВт·ч", 78, 1),
+                    ("Оценка ₽", 98, 2), ("₽/кВт·ч", 87, 2),
+                )
             ],
         },
     )
