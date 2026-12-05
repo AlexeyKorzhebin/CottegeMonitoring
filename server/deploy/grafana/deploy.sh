@@ -10,6 +10,8 @@ python3 "$ROOT/generate_dashboards.py"
 echo "== ensure remote staging dir =="
 ssh elion 'mkdir -p /tmp/cottage-grafana-dashboards'
 scp "$ROOT"/dashboards/cottage_*.json \
+  "$ROOT/../../alembic/sql/energy_monthly_uncached.sql" \
+  "$ROOT"/../systemd/cottage-energy-monthly.{service,timer} \
   "$ROOT/provisioning/dashboards/cottage_dashboards.yaml" \
   "$ROOT"/icons/light-on-128.png \
   "$ROOT"/icons/light-off-128.png \
@@ -20,6 +22,28 @@ scp "$ROOT"/dashboards/cottage_*.json \
 echo "== remote install =="
 ssh elion 'bash -s' <<'REMOTE'
 set -euo pipefail
+
+echo "== synchronize monthly calculation with dashboard tariffs =="
+# Migration 011 installs the cache and its job. Keep later changes to the
+# dashboard calculation and the saved totals in sync in the same transaction.
+sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d cottage_monitoring <<'SQL'
+BEGIN;
+SET LOCAL ROLE cottage;
+SELECT md5(prosrc) AS previous_calculation FROM pg_proc
+WHERE oid = 'public.energy_monthly_uncached(timestamptz,timestamptz,text)'::regprocedure \gset
+\i /tmp/cottage-grafana-dashboards/energy_monthly_uncached.sql
+UPDATE public.energy_monthly_cache SET dirty = true
+WHERE NOT dirty AND :'previous_calculation' <> (
+    SELECT md5(prosrc) FROM pg_proc
+    WHERE oid = 'public.energy_monthly_uncached(timestamptz,timestamptz,text)'::regprocedure
+);
+COMMIT;
+SET ROLE cottage;
+CALL public.energy_monthly_sync();
+SQL
+sudo install -m 644 /tmp/cottage-grafana-dashboards/cottage-energy-monthly.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now cottage-energy-monthly.timer
 
 echo "== ensure Business Charts plugin version =="
 PLUGIN_VERSION=$(sudo python3 -c 'import json; print(json.load(open("/var/lib/grafana/plugins/volkovlabs-echarts-panel/plugin.json"))["info"]["version"])' 2>/dev/null || true)

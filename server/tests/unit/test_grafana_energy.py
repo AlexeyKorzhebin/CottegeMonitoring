@@ -109,6 +109,23 @@ def test_daily_and_monthly_charts_use_unique_calendar_rows_and_share_monthly_dat
         assert panels[name]["targets"][0]["panelId"] == summary["id"]
 
 
+def test_monthly_cache_query_and_canonical_function_are_in_sync():
+    generator = load_generator()
+    monthly = generator.energy_monthly_history_sql()
+    assert "energy_monthly_cached" in monthly
+    assert "$__timeFrom()" in monthly and "$__timeTo()" in monthly
+    assert "energy_monthly_cached" not in generator.energy_current_month_sql()
+    assert "energy_monthly_cached" not in generator.energy_rollup_sql()
+    sql_path = Path(__file__).resolve().parents[2] / "alembic/sql/energy_monthly_uncached.sql"
+    sql = sql_path.read_text(encoding="utf-8")
+    assert sql == generator.energy_monthly_uncached_function_sql()
+    assert "CROSS JOIN LATERAL" in sql
+    assert "e.house_id = 'house'" not in sql
+    assert sql.count("e.house_id = p_house_id") == 2
+    assert sql.count("FROM public.energy_monthly_samples e") == 2
+    assert "FROM events e" in generator.energy_rollup_sql()
+
+
 def test_dashboards_show_the_same_copyable_meter_reading_at_the_top():
     generator = load_generator()
     for dashboard in (generator.overview(), generator.energy()):
