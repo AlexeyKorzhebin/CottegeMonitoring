@@ -931,11 +931,11 @@ def overview():
     panels.append(row("Электроэнергия", y))
     y += 1
     panels.append(stat(
-        "Мощность сейчас", 0, y, 4, 4,
+        "Мощность", 0, y, 4, 4,
         f"""SELECT cs.ts AS time, {CS_NUM} AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/1/35'""".strip(),
-        unit="watt", decimals=0, color_mode="none", description="Активная мощность дома сейчас.",
+        unit="suffix: Вт", decimals=0, color_mode="none", description="Активная мощность дома сейчас.",
     ))
     daily = stat(
         "Расход сегодня", 4, y, 8, 4,
@@ -964,7 +964,7 @@ FROM ({energy_current_day_sql()}) AS totals''',
     panels.append(row("Дом и показания", y))
     y += 1
     panels.append(on_off_stat(
-        "Дом online", 0, y, 3, 4,
+        "Дом", 0, y, 3, 4,
         """SELECT now() AS time,
   CASE WHEN online_status = 'online' AND last_seen > now() - interval '3 minutes'
   THEN 1 ELSE 0 END AS value
@@ -972,7 +972,7 @@ FROM houses WHERE house_id = 'house'""".strip(),
         description="ON, только если контроллер online и last_seen не старше 3 минут.",
     ))
     panels.append(on_off_stat(
-        "Автоотопление", 3, y, 3, 4,
+        "Авто ТП", 3, y, 3, 4,
         f"""SELECT cs.ts AS time, {CS_BOOL} AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '1/7/1'""".strip(),
@@ -983,17 +983,19 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '1/7/1'""".strip(),
         f"""SELECT cs.ts AS time, {CS_NUM} AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/5/1'""".strip(),
-        unit="celsius", decimals=1, description="Температура снаружи.",
+        unit="celsius", decimals=1, color_mode="none",
     ))
-    meter = meter_stat("Показания счётчика", 9, y, 5, 4)
+    meter = meter_stat("Счётчик", 9, y, 5, 4)
     meter["options"]["colorMode"] = "none"
+    meter["fieldConfig"]["defaults"]["unit"] = "suffix: кВт·ч"
     panels.append(meter)
     panels.append(stat(
-        "Показание обновлено · МСК", 14, y, 5, 4,
+        "Обновлён · МСК", 14, y, 5, 4,
         f"""SELECT to_char(cs.ts AT TIME ZONE '{ENERGY_TIMEZONE}', 'DD.MM HH24:MI') AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '{METER_TOTAL_GA}'""".strip(),
-        graph_mode="none", text_mode="value", no_value="нет данных",
+        graph_mode="none", text_mode="value", color_mode="none",
+        no_value="нет данных", reduce_fields="/^value$/",
         description="Время последнего полученного показания счётчика 32/1/59.",
     ))
     panels.append(stat(
@@ -1296,9 +1298,9 @@ FROM ({monthly}) AS m ORDER BY month DESC
     panels.append(row("Диагностика сети", y))
     y += 1
     diagnostic = (
-        ("Активная P", "32/1/35", "watt", 0),
+        ("Активная P", "32/1/35", "suffix: Вт", 0),
         ("Реактивная Q", "32/1/36", "suffix: вар", 0),
-        ("Полная S", "32/1/37", "voltamp", 0),
+        ("Полная S", "32/1/37", "suffix: ВА", 0),
         ("Коэффициент PF", "32/1/38", None, 2),
         ("Частота", "32/1/7", "hertz", 1),
     )

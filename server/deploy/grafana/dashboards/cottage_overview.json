@@ -121,7 +121,7 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Мощность сейчас",
+      "title": "Мощность",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
@@ -146,7 +146,7 @@
           "color": {
             "mode": "thresholds"
           },
-          "unit": "watt"
+          "unit": "suffix: Вт"
         }
       },
       "options": {
@@ -309,7 +309,7 @@
     {
       "id": 8,
       "type": "stat",
-      "title": "Дом online",
+      "title": "Дом",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
@@ -368,7 +368,7 @@
     {
       "id": 9,
       "type": "stat",
-      "title": "Автоотопление",
+      "title": "Авто ТП",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
@@ -461,16 +461,15 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "value",
+        "colorMode": "none",
         "graphMode": "area",
         "textMode": "auto"
-      },
-      "description": "Температура снаружи."
+      }
     },
     {
       "id": 11,
       "type": "stat",
-      "title": "Показания счётчика",
+      "title": "Счётчик",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
@@ -495,7 +494,7 @@
           "color": {
             "mode": "thresholds"
           },
-          "unit": "suffix:kWh"
+          "unit": "suffix: кВт·ч"
         }
       },
       "options": {
@@ -513,7 +512,7 @@
     {
       "id": 12,
       "type": "stat",
-      "title": "Показание обновлено · МСК",
+      "title": "Обновлён · МСК",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
@@ -545,9 +544,10 @@
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
-          ]
+          ],
+          "fields": "/^value$/"
         },
-        "colorMode": "value",
+        "colorMode": "none",
         "graphMode": "none",
         "textMode": "value"
       },

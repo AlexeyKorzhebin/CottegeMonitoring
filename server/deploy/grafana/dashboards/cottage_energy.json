@@ -794,7 +794,7 @@
           "color": {
             "mode": "thresholds"
           },
-          "unit": "watt"
+          "unit": "suffix: Вт"
         }
       },
       "options": {
@@ -878,7 +878,7 @@
           "color": {
             "mode": "thresholds"
           },
-          "unit": "voltamp"
+          "unit": "suffix: ВА"
         }
       },
       "options": {

@@ -82,3 +82,11 @@ def test_daily_dates_and_month_history_use_their_own_granularity():
         sql = panels[title]["targets"][0]["rawSql"]
         assert "$__timeFrom()" not in sql
         assert "interval '11 months'" in sql
+
+
+def test_overview_stat_selects_the_text_meter_timestamp():
+    overview = load_generator().overview()
+    timestamp = next(panel for panel in overview["panels"] if panel.get("description", "").startswith(
+        "Время последнего полученного показания"
+    ))
+    assert timestamp["options"]["reduceOptions"]["fields"] == "/^value$/"
