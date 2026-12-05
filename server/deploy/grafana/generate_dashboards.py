@@ -722,6 +722,7 @@ ENERGY_TARIFF_SOURCE = "https://ktc.mosreg.ru/download/document/14554982"
 # The two limits and dated rates are from tables 1 and 2 of MO order 396-R.
 ENERGY_LIMIT_1 = 3900
 ENERGY_LIMIT_2 = 6000
+ENERGY_TIER_COLORS = ("green", "yellow", "red")
 ENERGY_TARIFFS = (
     ("2026-01-01", "2026-10-01", "6.29", "6.67", "6.77"),
     ("2026-10-01", "2027-01-01", "7.46", "8.04", "10.86"),
@@ -742,12 +743,20 @@ def energy_tariffs_cte():
 )"""
 
 
+def energy_tier_volumes_sql(kwh):
+    return (
+        f"LEAST({kwh}, {ENERGY_LIMIT_1})",
+        f"GREATEST(LEAST({kwh}, {ENERGY_LIMIT_2}) - {ENERGY_LIMIT_1}, 0)",
+        f"GREATEST({kwh} - {ENERGY_LIMIT_2}, 0)",
+    )
+
+
 def energy_charge_sql(kwh):
-    return f"""CASE WHEN {kwh} >= 0 THEN
-    LEAST({kwh}, {ENERGY_LIMIT_1}) * rate1
-    + GREATEST(LEAST({kwh}, {ENERGY_LIMIT_2}) - {ENERGY_LIMIT_1}, 0) * rate2
-    + GREATEST({kwh} - {ENERGY_LIMIT_2}, 0) * rate3
-END"""
+    charge = " + ".join(
+        f"{volume} * rate{tier}"
+        for tier, volume in enumerate(energy_tier_volumes_sql(kwh), 1)
+    )
+    return f"CASE WHEN {kwh} >= 0 THEN {charge} END"
 
 
 def energy_rollup_sql(start="$__timeFrom()", stop="$__timeTo()"):
@@ -758,6 +767,14 @@ def energy_rollup_sql(start="$__timeFrom()", stop="$__timeTo()"):
     reading's day. A long gap inside one month still contributes to that month.
     """
     zone = ENERGY_TIMEZONE
+    daily_tiers_sql = ",\n       ".join(
+        f"CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 "
+        f"THEN (({after}) - ({before})) * rate{tier} END AS day_tier{tier}_rub"
+        for tier, (after, before) in enumerate(zip(
+            energy_tier_volumes_sql("cumulative_kwh"),
+            energy_tier_volumes_sql("cumulative_kwh - day_kwh"),
+        ), 1)
+    )
     return f"""
 WITH requested AS (
     SELECT date_trunc('month', ({start})::timestamptz AT TIME ZONE '{zone}') AS first_month,
@@ -829,6 +846,7 @@ SELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,
        CASE WHEN day_kwh IS NOT NULL THEN
            ({energy_charge_sql("cumulative_kwh")}) - ({energy_charge_sql("cumulative_kwh - day_kwh")})
        END AS day_rub,
+       {daily_tiers_sql},
        {energy_charge_sql("month_kwh")} AS month_rub,
        CASE WHEN month_kwh IS NOT NULL THEN LEAST(month_kwh, {ENERGY_LIMIT_1}) END AS tier1_kwh,
        CASE WHEN month_kwh IS NOT NULL THEN
@@ -1187,47 +1205,48 @@ WHERE d.day >= ($__timeFrom()::timestamptz AT TIME ZONE '{ENERGY_TIMEZONE}')::da
                AT TIME ZONE '{ENERGY_TIMEZONE}')::date
 """
     panels.append(row("Календарные дни · МСК", 9))
-    daily = panel_common("Расход и стоимость по дням", "barchart", 0, 10, 24, 8)
+    daily = panel_common("Стоимость по дням · по диапазонам", "barchart", 0, 10, 24, 8)
     daily["targets"] = [sql_target("A", f"""
 SELECT to_char(d.day, 'DD.MM.YYYY') AS "Дата МСК",
+       d.day_tier1_rub AS "Диапазон 1", d.day_tier2_rub AS "Диапазон 2",
+       d.day_tier3_rub AS "Диапазон 3",
        round(d.day_kwh, 2) AS "Расход",
-       round(d.day_rub, 2) AS "Стоимость",
+       round(d.day_rub, 2) AS "Итого за день",
        round(d.day_rub / nullif(d.day_kwh, 0), 2) AS "Средняя ставка"
 FROM ({rollup}) AS d {daily_filter} ORDER BY d.day
 """.strip(), fmt="table")]
     daily["description"] = (
-        "Календарные сутки по МСК. Синий — расход по левой шкале, оранжевый — оценка стоимости "
-        "по правой. Наведите на дату для точных значений и средней ставки. Сегодня данные по текущее время. "
-        "При неполных показаниях остаётся пропуск."
+        "Один столбик на сутки по МСК. Сумма разбита на тарифные диапазоны накопленного за месяц расхода. "
+        "Подсказка показывает точную плату за день, расход и среднюю ставку. "
+        "За сегодня показана оценка по текущее время. При неполных показаниях остаётся пропуск."
     )
     daily["fieldConfig"] = {
         "defaults": {"min": 0, "decimals": 2},
         "overrides": [
+            {"matcher": {"id": "byName", "options": f"Диапазон {tier}"},
+             "properties": [
+                 {"id": "unit", "value": "suffix: ₽"},
+                 {"id": "color", "value": {"mode": "fixed", "fixedColor": color}},
+             ]}
+            for tier, color in enumerate(ENERGY_TIER_COLORS, 1)
+        ] + [
             {"matcher": {"id": "byName", "options": label},
              "properties": [
                  {"id": "unit", "value": unit},
-                 {"id": "color", "value": {"mode": "fixed", "fixedColor": color}},
-                 {"id": "custom.axisPlacement", "value": axis},
-                 {"id": "custom.axisLabel", "value": axis_label},
-                 {"id": "custom.axisColorMode", "value": "series"},
-             ]}
-            for label, unit, color, axis, axis_label in (
-                ("Расход", "suffix: кВт·ч", "blue", "left", "кВт·ч"),
-                ("Стоимость", "suffix: ₽", "orange", "right", "₽"),
-            )
-        ] + [
-            {"matcher": {"id": "byName", "options": "Средняя ставка"},
-             "properties": [
-                 {"id": "unit", "value": "suffix: ₽/кВт·ч"},
                  {"id": "custom.hideFrom", "value": {"viz": True, "legend": True, "tooltip": False}},
-             ]},
+             ]}
+            for label, unit in (
+                ("Расход", "suffix: кВт·ч"),
+                ("Итого за день", "suffix: ₽"),
+                ("Средняя ставка", "suffix: ₽/кВт·ч"),
+            )
         ],
     }
     daily["options"] = {
         "xField": "Дата МСК", "xTickLabelSpacing": 100, "xTickLabelRotation": -35,
-        "stacking": "none", "groupWidth": 0.8, "showValue": "auto",
+        "stacking": "normal", "groupWidth": 0.75, "showValue": "auto",
         "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
-        "tooltip": {"mode": "multi", "sort": "none"},
+        "tooltip": {"mode": "multi", "sort": "none", "hideZeros": True},
     }
     panels.append(daily)
 
@@ -1255,7 +1274,7 @@ FROM ({monthly}) AS m ORDER BY month
                  {"id": "unit", "value": "suffix: кВт·ч"},
                  {"id": "color", "value": {"mode": "fixed", "fixedColor": color}},
              ]}
-            for tier, color in enumerate(("blue", "orange", "red"), start=1)
+            for tier, color in enumerate(ENERGY_TIER_COLORS, start=1)
         ],
     }
     month_chart["description"] = "Двенадцать календарных месяцев до конца выбранного периода. Октябрь 2026 — смена ставок."

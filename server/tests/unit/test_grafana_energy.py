@@ -50,6 +50,8 @@ WITH events AS (
         ('2026-10-02 00:55+03', 18000),
         ('2026-10-02 23:59+03', 18000),
         ('2026-10-03 00:00+03', 18000),
+        ('2026-10-30 23:59+03', 19999),
+        ('2026-10-31 00:01+03', 19999),
         ('2026-10-31 23:55+03', 20001)
     ) AS readings(ts, kwh)
 )
@@ -59,9 +61,11 @@ SELECT month, coalesce(month_kwh::text, 'null'), coalesce(round(month_rub, 2)::t
 FROM ({monthly}) AS days
 GROUP BY month, month_kwh, month_rub ORDER BY month;
 """ + fixture + f"""
-SELECT day, round(day_rub, 2)
+SELECT day, round(day_rub, 2),
+       round(day_tier1_rub, 2), round(day_tier2_rub, 2), round(day_tier3_rub, 2)
 FROM ({clipped}) AS days
-WHERE day = date '2026-10-02';
+WHERE day IN (date '2026-10-02', date '2026-10-31')
+ORDER BY day;
 """
     result = subprocess.run(
         [*shlex.split(command), "-XAt", "-v", "ON_ERROR_STOP=1"],
@@ -71,20 +75,22 @@ WHERE day = date '2026-10-02';
         "2026-08-01|null|null",
         "2026-09-01|4000|25198.00",
         "2026-10-01|6001|45988.86",
-        "2026-10-02|1550.00",
+        "2026-10-02|1550.00|746.00|804.00|0.00",
+        "2026-10-31|18.90|0.00|8.04|10.86",
     ]
 
 
 def test_daily_dates_and_month_history_use_their_own_granularity():
     panels = {panel["title"]: panel for panel in load_generator().energy()["panels"]}
-    daily = panels["Расход и стоимость по дням"]
+    daily = panels["Стоимость по дням · по диапазонам"]
     assert daily["type"] == "barchart"
     assert daily["options"]["xField"] == "Дата МСК"
     assert daily["options"]["tooltip"]["mode"] == "multi"
+    assert daily["options"]["stacking"] == "normal"
     target, = daily["targets"]
     assert target["format"] == "table"
     sql = target["rawSql"]
-    assert "day_kwh" in sql and "day_rub" in sql
+    assert "day_kwh" in sql and all(f"day_tier{tier}_rub" in sql for tier in (1, 2, 3))
     assert "$__timeFrom()" in sql and "$__timeTo()" in sql
     assert "Оценка стоимости по дням" not in panels
     for title in ("Расход по диапазонам", "Месяцы · расход и оценка"):
