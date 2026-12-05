@@ -91,34 +91,17 @@
   "panels": [
     {
       "id": 1,
-      "type": "text",
-      "title": "",
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "targets": [],
-      "options": {
-        "mode": "markdown",
-        "content": "**Cottage:** [Overview](/grafana/d/cottage-overview/) · [Electricity](/grafana/d/cottage-energy/) · [Climate](/grafana/d/cottage-climate/) · [Lights](/grafana/d/cottage-lights/) · [Batteries](/grafana/d/cottage-batteries/) · [LM Load](/grafana/d/cottage-lm-load/) · [AI-SRV](/grafana/d/cottage-ai-srv/)"
-      },
-      "transparent": true
-    },
-    {
-      "id": 2,
       "type": "table",
-      "title": "Показание для передачи поставщику",
+      "title": "Передать поставщику",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
         "h": 4,
-        "w": 24,
+        "w": 6,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "targets": [
         {
@@ -158,19 +141,7 @@
       }
     },
     {
-      "id": 3,
-      "type": "row",
-      "title": "Электроэнергия",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 6
-      },
-      "collapsed": false
-    },
-    {
-      "id": 4,
+      "id": 2,
       "type": "stat",
       "title": "Мощность",
       "datasource": {
@@ -179,9 +150,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 0,
-        "y": 7
+        "w": 3,
+        "x": 6,
+        "y": 0
       },
       "targets": [
         {
@@ -213,7 +184,7 @@
       "description": "Активная мощность дома сейчас."
     },
     {
-      "id": 5,
+      "id": 3,
       "type": "stat",
       "title": "Расход сегодня",
       "datasource": {
@@ -222,9 +193,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 4,
-        "y": 7
+        "w": 7,
+        "x": 9,
+        "y": 0
       },
       "targets": [
         {
@@ -258,18 +229,18 @@
       "description": "Сегодня и вчера от полуночи до одного и того же времени по МСК."
     },
     {
-      "id": 6,
+      "id": 4,
       "type": "stat",
-      "title": "С начала месяца",
+      "title": "Расход за месяц",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 12,
-        "y": 7
+        "w": 4,
+        "x": 16,
+        "y": 0
       },
       "targets": [
         {
@@ -302,7 +273,7 @@
       "description": "Потребление с начала месяца по московскому времени."
     },
     {
-      "id": 7,
+      "id": 5,
       "type": "stat",
       "title": "Оценка за месяц",
       "datasource": {
@@ -311,9 +282,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 18,
-        "y": 7
+        "w": 4,
+        "x": 20,
+        "y": 0
       },
       "targets": [
         {
@@ -346,19 +317,19 @@
       "description": "Оценка стоимости потребления с начала месяца по действующим тарифным ступеням."
     },
     {
-      "id": 8,
+      "id": 6,
       "type": "row",
       "title": "Дом",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 11
+        "y": 4
       },
       "collapsed": false
     },
     {
-      "id": 9,
+      "id": 7,
       "type": "stat",
       "title": "Дом",
       "datasource": {
@@ -369,7 +340,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 12
+        "y": 5
       },
       "targets": [
         {
@@ -417,7 +388,7 @@
       "description": "ON, только если контроллер online и last_seen не старше 3 минут."
     },
     {
-      "id": 10,
+      "id": 8,
       "type": "stat",
       "title": "Авто ТП",
       "datasource": {
@@ -428,7 +399,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 12
+        "y": 5
       },
       "targets": [
         {
@@ -476,7 +447,7 @@
       "description": "GA 1/7/1 — автобалансировка тёплых полов."
     },
     {
-      "id": 11,
+      "id": 9,
       "type": "stat",
       "title": "Улица",
       "datasource": {
@@ -487,7 +458,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 12
+        "y": 5
       },
       "targets": [
         {
@@ -518,7 +489,7 @@
       }
     },
     {
-      "id": 12,
+      "id": 10,
       "type": "stat",
       "title": "Свет включён",
       "datasource": {
@@ -529,7 +500,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 12
+        "y": 5
       },
       "targets": [
         {
@@ -561,7 +532,7 @@
       "description": "Сколько статусов света 1/2/* сейчас в положении ON."
     },
     {
-      "id": 13,
+      "id": 11,
       "type": "timeseries",
       "title": "Мощность (Total P)",
       "datasource": {
@@ -572,7 +543,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 16
+        "y": 9
       },
       "targets": [
         {
@@ -607,19 +578,19 @@
       "description": "Активная мощность дома во времени."
     },
     {
-      "id": 14,
+      "id": 12,
       "type": "row",
       "title": "Свет",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 16
       },
       "collapsed": false
     },
     {
-      "id": 15,
+      "id": 13,
       "type": "canvas",
       "title": "1 этаж",
       "datasource": {
@@ -630,7 +601,7 @@
         "h": 12,
         "w": 10,
         "x": 0,
-        "y": 24
+        "y": 17
       },
       "targets": [
         {
@@ -1306,7 +1277,7 @@
       "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
-      "id": 16,
+      "id": 14,
       "type": "canvas",
       "title": "2 этаж",
       "datasource": {
@@ -1317,7 +1288,7 @@
         "h": 12,
         "w": 10,
         "x": 10,
-        "y": 24
+        "y": 17
       },
       "targets": [
         {
@@ -1921,7 +1892,7 @@
       "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
-      "id": 17,
+      "id": 15,
       "type": "canvas",
       "title": "Улица",
       "datasource": {
@@ -1932,7 +1903,7 @@
         "h": 12,
         "w": 4,
         "x": 20,
-        "y": 24
+        "y": 17
       },
       "targets": [
         {
@@ -2176,19 +2147,19 @@
       "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
-      "id": 18,
+      "id": 16,
       "type": "row",
       "title": "Тёплые полы",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 36
+        "y": 29
       },
       "collapsed": false
     },
     {
-      "id": 19,
+      "id": 17,
       "type": "stat",
       "title": "Реле зон",
       "datasource": {
@@ -2199,7 +2170,7 @@
         "h": 5,
         "w": 24,
         "x": 0,
-        "y": 37
+        "y": 30
       },
       "targets": [
         {
@@ -2268,19 +2239,19 @@
       "description": "Оранжевая плитка = реле зоны греет. Статусы 1/5/*."
     },
     {
-      "id": 20,
+      "id": 18,
       "type": "row",
       "title": "Температура и влажность в помещениях (воздух 33/1/*)",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 42
+        "y": 35
       },
       "collapsed": false
     },
     {
-      "id": 21,
+      "id": 19,
       "type": "table",
       "title": "Воздух °C",
       "datasource": {
@@ -2291,7 +2262,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 43
+        "y": 36
       },
       "targets": [
         {
@@ -2304,7 +2275,7 @@
       "description": "Температура воздуха в помещении (Zigbee 33/1/*), не пол."
     },
     {
-      "id": 22,
+      "id": 20,
       "type": "table",
       "title": "Влажность %",
       "datasource": {
@@ -2315,7 +2286,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 43
+        "y": 36
       },
       "targets": [
         {

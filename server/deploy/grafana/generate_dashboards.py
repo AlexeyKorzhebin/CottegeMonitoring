@@ -654,7 +654,7 @@ def table(title, x, y, w, h, sql, description=None, field_config=None):
 
 def supplier_meter(y):
     panel = table(
-        "Показание для передачи поставщику", 0, y, 24, 4,
+        "Передать поставщику", 0, y, 6, 4,
         f'''SELECT coalesce(value::text, 'Нет показаний') AS "Показание, кВт·ч",
        json_build_object(
            'color', CASE
@@ -691,8 +691,11 @@ def row(title, y):
 
 def dashboard(title: str, uid: str, panels: list, tags: list[str], refresh="30s"):
     # Default auto-refresh 30s (instant tiles + most graphs). Batteries / LM Load use 1m.
-    for i, p in enumerate(panels, start=1):
-        p["id"] = i
+    panel_id = 0
+    for panel in panels:
+        for item in (panel, *panel.get("panels", [])):
+            panel_id += 1
+            item["id"] = panel_id
     return {
         "id": None,
         "uid": uid,
@@ -959,21 +962,16 @@ def overview():
     _PANEL_ID = 0
     panels = []
     y = 0
-    panels.append(nav_panel(y))
-    y += 2
     panels.append(supplier_meter(y))
-    y += 4
-    panels.append(row("Электроэнергия", y))
-    y += 1
     panels.append(stat(
-        "Мощность", 0, y, 4, 4,
+        "Мощность", 6, y, 3, 4,
         f"""SELECT cs.ts AS time, {CS_NUM} AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/1/35'""".strip(),
         unit="suffix: Вт", decimals=0, color_mode="none", description="Активная мощность дома сейчас.",
     ))
     daily = stat(
-        "Расход сегодня", 4, y, 8, 4,
+        "Расход сегодня", 9, y, 7, 4,
         f'''SELECT today_kwh AS "Сегодня", yesterday_kwh AS "Вчера к этому времени"
 FROM ({energy_current_day_sql()}) AS totals''',
         unit="suffix: кВт·ч", decimals=2, no_value="нет данных",
@@ -984,13 +982,13 @@ FROM ({energy_current_day_sql()}) AS totals''',
     panels.append(daily)
     month_sql = energy_current_month_sql()
     panels.append(stat(
-        "С начала месяца", 12, y, 6, 4,
+        "Расход за месяц", 16, y, 4, 4,
         f"SELECT time, kwh AS value FROM ({month_sql}) AS totals",
         unit="suffix: кВт·ч", decimals=2, no_value="нет данных", color_mode="none",
         description="Потребление с начала месяца по московскому времени.",
     ))
     panels.append(stat(
-        "Оценка за месяц", 18, y, 6, 4,
+        "Оценка за месяц", 20, y, 4, 4,
         f"SELECT time, rub AS value FROM ({month_sql}) AS totals",
         unit="suffix: ₽", decimals=2, no_value="нет данных", color_mode="none",
         description="Оценка стоимости потребления с начала месяца по действующим тарифным ступеням.",
@@ -1156,23 +1154,23 @@ ORDER BY room
 def energy():
     global _PANEL_ID
     _PANEL_ID = 0
-    panels = [nav_panel(0), row("Текущий месяц · МСК", 2)]
+    panels = [supplier_meter(0)]
     month_sql = energy_current_month_sql()
-    for x, title, columns, unit, description in (
-        (0, "Расход", "kwh", "suffix: кВт·ч",
+    for x, width, title, columns, unit, description in (
+        (6, 5, "Расход за месяц", "kwh", "suffix: кВт·ч",
          "Расход с начала месяца по накопительному счётчику."),
-        (6, "До следующей ставки", "remaining_kwh", "suffix: кВт·ч",
+        (16, 4, "До порога", "remaining_kwh", "suffix: кВт·ч",
          f"Пороги {ENERGY_LIMIT_1:,} и {ENERGY_LIMIT_2:,} кВт·ч в месяц.".replace(",", " ")),
-        (12, "Оценка по сегодня", "rub", "suffix: ₽",
+        (11, 5, "Стоимость за месяц", "rub", "suffix: ₽",
          "Оценка по показаниям счётчика и ставкам каждого диапазона."),
     ):
         panels.append(stat(
-            title, x, 3, 6, 4, f"SELECT {columns} AS value FROM ({month_sql}) AS m",
+            title, x, 0, width, 4, f"SELECT {columns} AS value FROM ({month_sql}) AS m",
             unit=unit, decimals=2 if columns == "rub" else 1,
             graph_mode="none", color_mode="none", no_value="—", description=description,
         ))
     tariff = stat(
-        "Ставка сейчас", 18, 3, 6, 4,
+        "Ставка", 20, 0, 4, 4,
         f"""SELECT CASE tier WHEN 2 THEN rate2 WHEN 3 THEN rate3 ELSE rate1 END AS value
 FROM ({month_sql}) AS m""",
         unit="suffix: ₽/кВт·ч", decimals=2, graph_mode="none", color_mode="none", no_value="Нет ставки",
@@ -1184,16 +1182,15 @@ FROM ({month_sql}) AS m""",
         "targetBlank": True,
     }]
     panels.append(tariff)
-    controls = panel_common("", "text", 0, 7, 24, 2)
+    controls = panel_common("", "text", 0, 4, 24, 2)
     controls.pop("datasource", None)
     controls["transparent"] = True
     controls["options"] = {
         "mode": "markdown",
         "content": (
-            "[30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now) · "
-            "[Текущий месяц](/grafana/d/cottage-energy/?from=now/M&to=now) · "
-            "[Последние 12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now) · "
-            f"[История ставок и порогов · № 396-Р]({ENERGY_TARIFF_SOURCE})"
+            "Даты из календаря справа вверху заменяют период графика. "
+            "[Этот месяц](/grafana/d/cottage-energy/?from=now/M&to=now&var-daily_period=) · "
+            "[12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now&var-daily_period=)"
         ),
     }
     panels.append(controls)
@@ -1204,92 +1201,81 @@ WHERE d.day >= ($__timeFrom()::timestamptz AT TIME ZONE '{ENERGY_TIMEZONE}')::da
   AND d.day <= (($__timeTo()::timestamptz - interval '1 microsecond')
                AT TIME ZONE '{ENERGY_TIMEZONE}')::date
 """
-    panels.append(row("Календарные дни · МСК", 9))
-    daily = panel_common("Стоимость по дням · по диапазонам", "barchart", 0, 10, 24, 8)
+    daily = panel_common("Расход и стоимость по дням", "timeseries", 0, 6, 24, 9)
+    # Grafana applies relative overrides only to relative dashboard ranges. This
+    # keeps legacy 24h links at 30 calendar dates while absolute picker dates win.
+    # Empty query-variable value disables the override for "Период сверху".
+    daily["timeFrom"] = "${daily_period}"
+    daily["hideTimeOverride"] = True
     daily["targets"] = [sql_target("A", f"""
-SELECT concat_ws(' · ', to_char(d.day, 'DD.MM.YYYY'),
-                 round(d.day_kwh, 2) || ' кВт·ч', round(d.day_rub, 2) || ' ₽',
-                 round(d.day_rub / nullif(d.day_kwh, 0), 2) || ' ₽/кВт·ч') AS "Дата МСК",
+SELECT visible.start_time + (visible.end_time - visible.start_time) / 2 AS "time",
        d.day_tier1_rub AS "Диапазон 1", d.day_tier2_rub AS "Диапазон 2",
-       d.day_tier3_rub AS "Диапазон 3",
-       round(d.day_kwh, 2) AS "Расход",
-       round(d.day_rub, 2) AS "Итого за день",
-       round(d.day_rub / nullif(d.day_kwh, 0), 2) AS "Средняя ставка"
-FROM ({rollup}) AS d {daily_filter} ORDER BY d.day
-""".strip(), fmt="table")]
+       d.day_tier3_rub AS "Диапазон 3", round(d.day_kwh, 2) AS "Расход",
+       round(d.day_rub / nullif(d.day_kwh, 0), 2) AS "Средняя ставка",
+       round(d.day_rub, 2) AS "Всего за день"
+FROM ({rollup}) AS d
+CROSS JOIN LATERAL (
+    SELECT GREATEST(d.day::timestamp AT TIME ZONE '{ENERGY_TIMEZONE}', $__timeFrom()::timestamptz) AS start_time,
+           LEAST((d.day + 1)::timestamp AT TIME ZONE '{ENERGY_TIMEZONE}', $__timeTo()::timestamptz) AS end_time
+) AS visible
+{daily_filter} ORDER BY d.day
+""".strip())]
     daily["description"] = (
-        "Один столбик на сутки по МСК. Сумма разбита на тарифные диапазоны накопленного за месяц расхода. "
-        "Подсказка показывает точную плату за день, расход и среднюю ставку. "
-        "За сегодня показана оценка по текущее время. При неполных показаниях остаётся пропуск."
+        "Столбцы показывают стоимость за сутки по МСК с разбивкой по тарифным диапазонам; "
+        "линия показывает расход по правой оси. За сегодня показана оценка по текущее время. "
+        "При неполных показаниях остаётся пропуск."
     )
     daily["fieldConfig"] = {
-        "defaults": {"min": 0, "decimals": 2},
+        "defaults": {
+            "min": 0, "decimals": 2, "unit": "suffix: ₽",
+            "custom": {"drawStyle": "bars", "lineWidth": 0, "fillOpacity": 80,
+                       "stacking": {"mode": "normal", "group": "cost"},
+                       "axisPlacement": "left", "spanNulls": False},
+        },
         "overrides": [
             {"matcher": {"id": "byName", "options": f"Диапазон {tier}"},
-             "properties": [
-                 {"id": "unit", "value": "suffix: ₽"},
-                 {"id": "color", "value": {"mode": "fixed", "fixedColor": color}},
-             ]}
+             "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": color}}]}
             for tier, color in enumerate(ENERGY_TIER_COLORS, 1)
-        ] + [
-            {"matcher": {"id": "byName", "options": label},
-             "properties": [
-                 {"id": "unit", "value": unit},
-                 {"id": "custom.hideFrom", "value": {"viz": True, "legend": True, "tooltip": True}},
-             ]}
-            for label, unit in (
-                ("Расход", "suffix: кВт·ч"),
-                ("Итого за день", "suffix: ₽"),
-                ("Средняя ставка", "suffix: ₽/кВт·ч"),
-            )
-        ],
+        ] + [{"matcher": {"id": "byName", "options": "Расход"}, "properties": [
+            {"id": "unit", "value": "suffix: кВт·ч"},
+            {"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}},
+            {"id": "custom.drawStyle", "value": "line"},
+            {"id": "custom.lineWidth", "value": 2},
+            {"id": "custom.fillOpacity", "value": 0},
+            {"id": "custom.showPoints", "value": "always"},
+            {"id": "custom.stacking", "value": {"mode": "none", "group": "consumption"}},
+            {"id": "custom.axisPlacement", "value": "right"},
+        ]}],
     }
+    for label, unit in (("Средняя ставка", "suffix: ₽/кВт·ч"), ("Всего за день", "suffix: ₽")):
+        daily["fieldConfig"]["overrides"].append({
+            "matcher": {"id": "byName", "options": label},
+            "properties": [
+                {"id": "unit", "value": unit},
+                {"id": "custom.drawStyle", "value": "line"},
+                {"id": "custom.lineWidth", "value": 0},
+                {"id": "custom.fillOpacity", "value": 0},
+                {"id": "custom.showPoints", "value": "never"},
+                {"id": "custom.axisPlacement", "value": "hidden"},
+                {"id": "custom.stacking", "value": {"mode": "none", "group": "details"}},
+                {"id": "custom.hideFrom", "value": {"viz": False, "legend": True, "tooltip": False}},
+            ],
+        })
     daily["options"] = {
-        "xField": "Дата МСК", "xTickLabelSpacing": 100, "xTickLabelRotation": -35,
-        "xTickLabelMaxLength": 10,
-        "stacking": "normal", "groupWidth": 0.75, "showValue": "auto",
         "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
         "tooltip": {"mode": "multi", "sort": "none", "hideZeros": True},
     }
     panels.append(daily)
 
-    panels.append(row("История · 12 месяцев", 18))
     stop = "LEAST($__timeTo()::timestamptz, now())"
     history_start = f"""(date_trunc('month', ({stop} - interval '1 microsecond')
                                      AT TIME ZONE '{ENERGY_TIMEZONE}') - interval '11 months')
                         AT TIME ZONE '{ENERGY_TIMEZONE}'"""
     history_rollup = energy_rollup_sql(history_start, stop)
-    monthly = f"""SELECT DISTINCT month, month_kwh, month_rub, tier1_kwh, tier2_kwh, tier3_kwh, status
+    monthly = f"""SELECT DISTINCT month, month_kwh, month_rub, status
 FROM ({history_rollup}) AS rollup"""
-    month_chart = panel_common("Расход по диапазонам", "barchart", 0, 19, 12, 13)
-    month_chart["targets"] = [sql_target("A", f"""
-SELECT concat((ARRAY['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'])
-                  [extract(month FROM month)::integer], ' ', to_char(month, 'YY')) AS "Месяц",
-       round(tier1_kwh, 1) AS "Диапазон 1", round(tier2_kwh, 1) AS "Диапазон 2",
-       round(tier3_kwh, 1) AS "Диапазон 3"
-FROM ({monthly}) AS m ORDER BY month
-""".strip(), fmt="table")]
-    month_chart["fieldConfig"] = {
-        "defaults": {"min": 0},
-        "overrides": [
-            {"matcher": {"id": "byName", "options": f"Диапазон {tier}"},
-             "properties": [
-                 {"id": "unit", "value": "suffix: кВт·ч"},
-                 {"id": "color", "value": {"mode": "fixed", "fixedColor": color}},
-             ]}
-            for tier, color in enumerate(ENERGY_TIER_COLORS, start=1)
-        ],
-    }
-    month_chart["description"] = "Двенадцать календарных месяцев до конца выбранного периода. Октябрь 2026 — смена ставок."
-    month_chart["options"] = {
-        "xField": "Месяц", "stacking": "normal", "groupWidth": 0.72,
-        "showValue": "never", "xTickLabelRotation": -45,
-        "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
-        "tooltip": {"mode": "multi", "sort": "none"},
-    }
-    panels.append(month_chart)
     monthly_table = table(
-        "Месяцы · расход и оценка", 12, 19, 12, 13,
+        "Месяцы · расход и оценка", 0, 15, 13, 11,
         f"""
 SELECT to_char(month, 'YYYY-MM') AS "Месяц", round(month_kwh, 1) AS "кВт·ч",
        round(month_rub, 2) AS "Оценка ₽",
@@ -1314,8 +1300,7 @@ FROM ({monthly}) AS m ORDER BY month DESC
     )
     panels.append(monthly_table)
 
-    panels.append(row("Почасовой расход", 32))
-    compare = panel_common("Сегодня и вчера · завершённые часы МСК", "barchart", 0, 33, 12, 8)
+    compare = panel_common("Сегодня и вчера · завершённые часы МСК", "barchart", 13, 15, 11, 11)
     compare["targets"] = [sql_target("A", energy_hour_sql(today_comparison=True), fmt="table")]
     compare["description"] = "Текущий неполный час исключён из сравнения. Вчерашний расход виден за полные сутки."
     compare["fieldConfig"] = {"defaults": {"unit": "suffix: кВт·ч", "min": 0}}
@@ -1325,8 +1310,12 @@ FROM ({monthly}) AS m ORDER BY month DESC
         "tooltip": {"mode": "multi", "sort": "none"},
     }
     panels.append(compare)
+    diagnostics = row("Подробнее · нагрузка по часам и качество сети", 26)
+    diagnostics["collapsed"] = True
+    diagnostics["panels"] = []
+    details = diagnostics["panels"]
     hourly = timeseries(
-        "Расход по часам", 12, 33, 12, 8, energy_hour_sql(),
+        "Расход по часам", 0, 27, 24, 7, energy_hour_sql(),
         unit="suffix: кВт·ч", description=(
             "Дельты между близкими показаниями. Время расхода в паузах дольше двух часов неизвестно."
         ), span_nulls_ms=False,
@@ -1335,11 +1324,9 @@ FROM ({monthly}) AS m ORDER BY month DESC
     hourly["fieldConfig"]["defaults"]["custom"].update(
         {"drawStyle": "bars", "fillOpacity": 75, "spanNulls": False, "lineWidth": 0}
     )
-    panels.append(hourly)
+    details.append(hourly)
 
-    y = 41
-    panels.append(row("Диагностика сети", y))
-    y += 1
+    y = 34
     diagnostic = (
         ("Активная P", "32/1/35", "suffix: Вт", 0),
         ("Реактивная Q", "32/1/36", "suffix: вар", 0),
@@ -1348,7 +1335,7 @@ FROM ({monthly}) AS m ORDER BY month DESC
         ("Частота", "32/1/7", "hertz", 1),
     )
     for x, (title, ga, unit, decimals) in zip((0, 5, 10, 15, 20), diagnostic):
-        panels.append(stat(
+        details.append(stat(
             title, x, y, 4 if x == 20 else 5, 4,
             f"""SELECT cs.ts AS time, {CS_NUM} AS value
 FROM current_state cs WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'""",
@@ -1356,9 +1343,7 @@ FROM current_state cs WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'""",
         ))
     y += 4
 
-    panels.append(row("Мощность", y))
-    y += 1
-    panels.append(
+    details.append(
         timeseries(
             "Total P",
             0,
@@ -1378,7 +1363,7 @@ GROUP BY 1 ORDER BY 1
         )
     )
     y += 8
-    panels.append(
+    details.append(
         timeseries(
             "Мощность по фазам (P L1/L2/L3)",
             0,
@@ -1403,9 +1388,7 @@ GROUP BY 1 ORDER BY 1
     )
     y += 8
 
-    panels.append(row("Напряжение и ток", y))
-    y += 1
-    panels.append(
+    details.append(
         timeseries(
             "Urms L1/L2/L3",
             0,
@@ -1428,7 +1411,7 @@ GROUP BY 1 ORDER BY 1
             description="Действующее напряжение по фазам, В. Норма ~230 В.",
         )
     )
-    panels.append(
+    details.append(
         timeseries(
             "Irms L1/L2/L3",
             12,
@@ -1451,20 +1434,28 @@ GROUP BY 1 ORDER BY 1
             description="Действующий ток по фазам, А.",
         )
     )
-    y += 7
-
-    for panel in panels[1:]:
-        panel["gridPos"]["y"] += 4
-    panels.insert(1, supplier_meter(2))
+    panels.append(diagnostics)
 
     result = dashboard(
         "Cottage — Electricity", "cottage-energy", panels, ["cottage", "energy", "electricity"],
         refresh="1m",
     )
     result["timezone"] = ENERGY_TIMEZONE
-    result["time"] = {"from": "now-29d/d", "to": "now"}
+    result["time"] = {"from": "now-30d", "to": "now"}
+    result["templating"] = {"list": [{
+        "name": "daily_period", "label": "Период графика", "type": "query",
+        "datasource": DS, "refresh": 1, "hide": 0,
+        "multi": False, "includeAll": False, "skipUrlSync": False,
+        "query": (
+            "SELECT label AS __text, period AS __value FROM (VALUES "
+            "(1, '30 дней', '29d/d'), (2, '7 дней', '6d/d'), "
+            "(3, 'Период сверху', '')) AS periods(position, label, period) ORDER BY position"
+        ),
+        "current": {"text": "30 дней", "value": "29d/d", "selected": True},
+        "options": [],
+    }]}
     result["annotations"]["list"].append({
-        "name": "Изменение сельского тарифа",
+        "name": "Изменение сельского тарифа", "hide": True,
         "enable": True, "iconColor": "orange",
         "datasource": DS,
         "target": {

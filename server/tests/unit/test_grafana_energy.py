@@ -21,12 +21,17 @@ def test_dashboard_defaults_and_shared_tariff():
     generator = load_generator()
     electricity = generator.energy()
     overview = generator.overview()
-    assert electricity["time"]["from"] == "now-29d/d"
+    assert electricity["time"]["from"] == "now-30d"
     assert not next(
         link["keepTime"] for link in overview["links"] if link.get("title") == "Electricity"
     )
     assert electricity["timezone"] == overview["timezone"] == "Europe/Moscow"
-    assert not any(dash.get("templating", {}).get("list") for dash in (electricity, overview))
+    period, = electricity["templating"]["list"]
+    assert period["name"] == "daily_period"
+    assert period["current"] == {"text": "30 дней", "value": "29d/d", "selected": True}
+    daily = next(p for p in electricity["panels"] if p["title"] == "Расход и стоимость по дням")
+    assert daily["timeFrom"] == "${daily_period}"
+    assert not overview.get("templating", {}).get("list")
 
 
 def test_cost_over_tariff_boundary_and_empty_month():
@@ -82,28 +87,35 @@ ORDER BY day;
 
 def test_daily_dates_and_month_history_use_their_own_granularity():
     panels = {panel["title"]: panel for panel in load_generator().energy()["panels"]}
-    daily = panels["Стоимость по дням · по диапазонам"]
-    assert daily["type"] == "barchart"
-    assert daily["options"]["xField"] == "Дата МСК"
+    daily = panels["Расход и стоимость по дням"]
+    assert daily["type"] == "timeseries"
     assert daily["options"]["tooltip"]["mode"] == "multi"
-    assert daily["options"]["stacking"] == "normal"
+    assert daily["fieldConfig"]["defaults"]["custom"]["stacking"]["mode"] == "normal"
+    consumption = next(o for o in daily["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Расход")
+    props = {p["id"]: p["value"] for p in consumption["properties"]}
+    assert props["custom.drawStyle"] == "line"
+    assert props["custom.axisPlacement"] == "right"
+    assert props["custom.stacking"]["mode"] == "none"
     target, = daily["targets"]
-    assert target["format"] == "table"
+    assert target["format"] == "time_series"
     sql = target["rawSql"]
+    assert 'AS "time"' in sql
     assert "day_kwh" in sql and all(f"day_tier{tier}_rub" in sql for tier in (1, 2, 3))
     assert "$__timeFrom()" in sql and "$__timeTo()" in sql
     assert "Оценка стоимости по дням" not in panels
-    for title in ("Расход по диапазонам", "Месяцы · расход и оценка"):
-        sql = panels[title]["targets"][0]["rawSql"]
-        assert "$__timeFrom()" not in sql
-        assert "interval '11 months'" in sql
+    assert "Расход по диапазонам" not in panels
+    history_sql = panels["Месяцы · расход и оценка"]["targets"][0]["rawSql"]
+    assert "$__timeFrom()" not in history_sql
+    assert "interval '11 months'" in history_sql
 
 
 def test_dashboards_show_the_same_copyable_meter_reading_at_the_top():
     generator = load_generator()
     for dashboard in (generator.overview(), generator.energy()):
-        meter = dashboard["panels"][1]
-        assert meter["title"] == "Показание для передачи поставщику"
+        meter = dashboard["panels"][0]
+        assert meter["gridPos"] == {"x": 0, "y": 0, "w": 6, "h": 4}
+        assert sum(p["gridPos"]["w"] for p in dashboard["panels"] if p["gridPos"]["y"] == 0) == 24
+        assert meter["title"] == "Передать поставщику"
         assert meter["fieldConfig"]["defaults"]["custom"]["inspect"]
         target, = meter["targets"]
         sql = target["rawSql"]

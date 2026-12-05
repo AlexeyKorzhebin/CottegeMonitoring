@@ -14,13 +14,14 @@
   "graphTooltip": 1,
   "refresh": "1m",
   "time": {
-    "from": "now-29d/d",
+    "from": "now-30d",
     "to": "now"
   },
   "annotations": {
     "list": [
       {
         "name": "Изменение сельского тарифа",
+        "hide": true,
         "enable": true,
         "iconColor": "orange",
         "datasource": {
@@ -108,34 +109,17 @@
   "panels": [
     {
       "id": 1,
-      "type": "text",
-      "title": "",
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "targets": [],
-      "options": {
-        "mode": "markdown",
-        "content": "**Cottage:** [Overview](/grafana/d/cottage-overview/) · [Electricity](/grafana/d/cottage-energy/) · [Climate](/grafana/d/cottage-climate/) · [Lights](/grafana/d/cottage-lights/) · [Batteries](/grafana/d/cottage-batteries/) · [LM Load](/grafana/d/cottage-lm-load/) · [AI-SRV](/grafana/d/cottage-ai-srv/)"
-      },
-      "transparent": true
-    },
-    {
-      "id": 2,
       "type": "table",
-      "title": "Показание для передачи поставщику",
+      "title": "Передать поставщику",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
         "h": 4,
-        "w": 24,
+        "w": 6,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "targets": [
         {
@@ -175,30 +159,18 @@
       }
     },
     {
-      "id": 3,
-      "type": "row",
-      "title": "Текущий месяц · МСК",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 6
-      },
-      "collapsed": false
-    },
-    {
-      "id": 4,
+      "id": 2,
       "type": "stat",
-      "title": "Расход",
+      "title": "Расход за месяц",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 0,
-        "y": 7
+        "w": 5,
+        "x": 6,
+        "y": 0
       },
       "targets": [
         {
@@ -231,18 +203,18 @@
       "description": "Расход с начала месяца по накопительному счётчику."
     },
     {
-      "id": 5,
+      "id": 3,
       "type": "stat",
-      "title": "До следующей ставки",
+      "title": "До порога",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 6,
-        "y": 7
+        "w": 4,
+        "x": 16,
+        "y": 0
       },
       "targets": [
         {
@@ -275,18 +247,18 @@
       "description": "Пороги 3 900 и 6 000 кВт·ч в месяц."
     },
     {
-      "id": 6,
+      "id": 4,
       "type": "stat",
-      "title": "Оценка по сегодня",
+      "title": "Стоимость за месяц",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 12,
-        "y": 7
+        "w": 5,
+        "x": 11,
+        "y": 0
       },
       "targets": [
         {
@@ -319,18 +291,18 @@
       "description": "Оценка по показаниям счётчика и ставкам каждого диапазона."
     },
     {
-      "id": 7,
+      "id": 5,
       "type": "stat",
-      "title": "Ставка сейчас",
+      "title": "Ставка",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 18,
-        "y": 7
+        "w": 4,
+        "x": 20,
+        "y": 0
       },
       "targets": [
         {
@@ -370,61 +342,63 @@
       "description": "Цена следующего кВт·ч по одноставочному сельскому тарифу Московской области."
     },
     {
-      "id": 8,
+      "id": 6,
       "type": "text",
       "title": "",
       "gridPos": {
         "h": 2,
         "w": 24,
         "x": 0,
-        "y": 11
+        "y": 4
       },
       "targets": [],
       "transparent": true,
       "options": {
         "mode": "markdown",
-        "content": "[30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now) · [Текущий месяц](/grafana/d/cottage-energy/?from=now/M&to=now) · [Последние 12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now) · [История ставок и порогов · № 396-Р](https://ktc.mosreg.ru/download/document/14554982)"
+        "content": "Даты из календаря справа вверху заменяют период графика. [Этот месяц](/grafana/d/cottage-energy/?from=now/M&to=now&var-daily_period=) · [12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now&var-daily_period=)"
       }
     },
     {
-      "id": 9,
-      "type": "row",
-      "title": "Календарные дни · МСК",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 13
-      },
-      "collapsed": false
-    },
-    {
-      "id": 10,
-      "type": "barchart",
-      "title": "Стоимость по дням · по диапазонам",
+      "id": 7,
+      "type": "timeseries",
+      "title": "Расход и стоимость по дням",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 8,
+        "h": 9,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 6
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT concat_ws(' · ', to_char(d.day, 'DD.MM.YYYY'),\n                 round(d.day_kwh, 2) || ' кВт·ч', round(d.day_rub, 2) || ' ₽',\n                 round(d.day_rub / nullif(d.day_kwh, 0), 2) || ' ₽/кВт·ч') AS \"Дата МСК\",\n       d.day_tier1_rub AS \"Диапазон 1\", d.day_tier2_rub AS \"Диапазон 2\",\n       d.day_tier3_rub AS \"Диапазон 3\",\n       round(d.day_kwh, 2) AS \"Расход\",\n       round(d.day_rub, 2) AS \"Итого за день\",\n       round(d.day_rub / nullif(d.day_kwh, 0), 2) AS \"Средняя ставка\"\nFROM (WITH requested AS (\n    SELECT date_trunc('month', ($__timeFrom())::timestamptz AT TIME ZONE 'Europe/Moscow') AS first_month,\n           date_trunc('month', (($__timeTo())::timestamptz - interval '1 microsecond')\n                     AT TIME ZONE 'Europe/Moscow') + interval '1 month' AS after_month,\n           now() AT TIME ZONE 'Europe/Moscow' AS current_local\n), bounds AS (\n    SELECT first_month, LEAST(after_month, current_local) AS end_local, current_local\n    FROM requested\n), tariffs(since, until, rate1, rate2, rate3) AS (\n    VALUES (date '2026-01-01', date '2026-10-01', 6.29, 6.67, 6.77),\n    (date '2026-10-01', date '2027-01-01', 7.46, 8.04, 10.86)\n),\nsamples AS (\n    SELECT e.ts AT TIME ZONE 'Europe/Moscow' AS local_ts, (e.value #>> '{}')::numeric AS reading\n    FROM events e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow') - interval '2 hours'\n      AND e.ts < (b.end_local AT TIME ZONE 'Europe/Moscow')\n), pairs AS (\n    SELECT local_ts, reading, lag(reading) OVER w AS previous,\n           lag(local_ts) OVER w AS previous_ts\n    FROM samples WINDOW w AS (ORDER BY local_ts, reading)\n), deltas AS (\n    SELECT *, local_ts::date AS day, date_trunc('month', local_ts)::date AS month,\n           local_ts - previous_ts > interval '2 hours' AS gap\n    FROM pairs\n), day_totals AS (\n    SELECT d.day, d.month, min(local_ts) AS first_sample, max(local_ts) AS last_sample,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap OR date_trunc('month', previous_ts)::date = d.month\n           ) AS kwh,\n           bool_or(reading < previous) AS correction\n    FROM deltas d CROSS JOIN bounds b\n    WHERE d.local_ts >= b.first_month\n    GROUP BY d.day, d.month\n), uncertain_days AS (\n    SELECT touched.day, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month\n    FROM deltas d\n    CROSS JOIN LATERAL unnest(ARRAY[d.day, d.previous_ts::date]) AS touched(day)\n    WHERE d.gap AND d.day <> d.previous_ts::date\n    GROUP BY touched.day\n), calendar AS (\n    SELECT series::date AS day, date_trunc('month', series)::date AS month,\n           b.current_local\n    FROM bounds b CROSS JOIN LATERAL generate_series(\n        b.first_month, date_trunc('day', b.end_local - interval '1 microsecond'),\n        interval '1 day'\n    ) AS series\n), totals AS (\n    SELECT c.*, d.kwh, d.first_sample, d.last_sample, d.correction,\n           u.day IS NOT NULL AS uncertain,\n           sum(d.kwh) OVER chronological AS cumulative_kwh,\n           sum(d.kwh) OVER by_month AS net_month_kwh,\n           min(d.first_sample) OVER by_month AS first_month_sample,\n           max(d.last_sample) OVER by_month AS last_month_sample,\n           bool_or(d.correction) OVER by_month AS month_correction,\n           bool_or(u.crosses_month) OVER by_month AS month_gap\n    FROM calendar c LEFT JOIN day_totals d USING (day, month)\n    LEFT JOIN uncertain_days u ON u.day = c.day\n    WINDOW by_month AS (PARTITION BY c.month),\n           chronological AS (PARTITION BY c.month ORDER BY c.day ROWS UNBOUNDED PRECEDING)\n), quality AS (\n    SELECT t.*, CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,\n           CASE WHEN NOT uncertain AND NOT coalesce(correction, false) AND kwh >= 0\n                     AND first_sample <= day + interval '2 hours'\n                     AND last_sample >= LEAST(day + interval '1 day', current_local) - interval '2 hours'\n                THEN kwh END AS day_kwh\n    FROM totals t\n)\nSELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,\n       CASE WHEN day_kwh IS NOT NULL THEN\n           (CASE WHEN cumulative_kwh >= 0 THEN LEAST(cumulative_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - 6000, 0) * rate3 END) - (CASE WHEN cumulative_kwh - day_kwh >= 0 THEN LEAST(cumulative_kwh - day_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - day_kwh - 6000, 0) * rate3 END)\n       END AS day_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((LEAST(cumulative_kwh, 3900)) - (LEAST(cumulative_kwh - day_kwh, 3900))) * rate1 END AS day_tier1_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0)) - (GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0))) * rate2 END AS day_tier2_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(cumulative_kwh - 6000, 0)) - (GREATEST(cumulative_kwh - day_kwh - 6000, 0))) * rate3 END AS day_tier3_rub,\n       CASE WHEN month_kwh >= 0 THEN LEAST(month_kwh, 3900) * rate1 + GREATEST(LEAST(month_kwh, 6000) - 3900, 0) * rate2 + GREATEST(month_kwh - 6000, 0) * rate3 END AS month_rub,\n       CASE WHEN month_kwh IS NOT NULL THEN LEAST(month_kwh, 3900) END AS tier1_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN\n           GREATEST(LEAST(month_kwh, 6000) - 3900, 0)\n       END AS tier2_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN GREATEST(month_kwh - 6000, 0) END AS tier3_kwh,\n       CASE WHEN month_kwh IS NULL THEN 'Нет данных'\n            WHEN month_gap OR first_month_sample > month + interval '2 hours'\n              OR last_month_sample < LEAST(month + interval '1 month', current_local) - interval '2 hours'\n              THEN 'Неполные показания'\n            WHEN month_correction THEN 'Скачок счётчика'\n            WHEN month = date_trunc('month', current_local)::date THEN 'По сегодня'\n            ELSE 'Полный месяц' END AS status\nFROM quality LEFT JOIN tariffs ON month >= since AND month < until) AS d \nWHERE d.day >= ($__timeFrom()::timestamptz AT TIME ZONE 'Europe/Moscow')::date\n  AND d.day <= (($__timeTo()::timestamptz - interval '1 microsecond')\n               AT TIME ZONE 'Europe/Moscow')::date\n ORDER BY d.day"
+          "format": "time_series",
+          "rawSql": "SELECT visible.start_time + (visible.end_time - visible.start_time) / 2 AS \"time\",\n       d.day_tier1_rub AS \"Диапазон 1\", d.day_tier2_rub AS \"Диапазон 2\",\n       d.day_tier3_rub AS \"Диапазон 3\", round(d.day_kwh, 2) AS \"Расход\",\n       round(d.day_rub / nullif(d.day_kwh, 0), 2) AS \"Средняя ставка\",\n       round(d.day_rub, 2) AS \"Всего за день\"\nFROM (WITH requested AS (\n    SELECT date_trunc('month', ($__timeFrom())::timestamptz AT TIME ZONE 'Europe/Moscow') AS first_month,\n           date_trunc('month', (($__timeTo())::timestamptz - interval '1 microsecond')\n                     AT TIME ZONE 'Europe/Moscow') + interval '1 month' AS after_month,\n           now() AT TIME ZONE 'Europe/Moscow' AS current_local\n), bounds AS (\n    SELECT first_month, LEAST(after_month, current_local) AS end_local, current_local\n    FROM requested\n), tariffs(since, until, rate1, rate2, rate3) AS (\n    VALUES (date '2026-01-01', date '2026-10-01', 6.29, 6.67, 6.77),\n    (date '2026-10-01', date '2027-01-01', 7.46, 8.04, 10.86)\n),\nsamples AS (\n    SELECT e.ts AT TIME ZONE 'Europe/Moscow' AS local_ts, (e.value #>> '{}')::numeric AS reading\n    FROM events e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow') - interval '2 hours'\n      AND e.ts < (b.end_local AT TIME ZONE 'Europe/Moscow')\n), pairs AS (\n    SELECT local_ts, reading, lag(reading) OVER w AS previous,\n           lag(local_ts) OVER w AS previous_ts\n    FROM samples WINDOW w AS (ORDER BY local_ts, reading)\n), deltas AS (\n    SELECT *, local_ts::date AS day, date_trunc('month', local_ts)::date AS month,\n           local_ts - previous_ts > interval '2 hours' AS gap\n    FROM pairs\n), day_totals AS (\n    SELECT d.day, d.month, min(local_ts) AS first_sample, max(local_ts) AS last_sample,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap OR date_trunc('month', previous_ts)::date = d.month\n           ) AS kwh,\n           bool_or(reading < previous) AS correction\n    FROM deltas d CROSS JOIN bounds b\n    WHERE d.local_ts >= b.first_month\n    GROUP BY d.day, d.month\n), uncertain_days AS (\n    SELECT touched.day, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month\n    FROM deltas d\n    CROSS JOIN LATERAL unnest(ARRAY[d.day, d.previous_ts::date]) AS touched(day)\n    WHERE d.gap AND d.day <> d.previous_ts::date\n    GROUP BY touched.day\n), calendar AS (\n    SELECT series::date AS day, date_trunc('month', series)::date AS month,\n           b.current_local\n    FROM bounds b CROSS JOIN LATERAL generate_series(\n        b.first_month, date_trunc('day', b.end_local - interval '1 microsecond'),\n        interval '1 day'\n    ) AS series\n), totals AS (\n    SELECT c.*, d.kwh, d.first_sample, d.last_sample, d.correction,\n           u.day IS NOT NULL AS uncertain,\n           sum(d.kwh) OVER chronological AS cumulative_kwh,\n           sum(d.kwh) OVER by_month AS net_month_kwh,\n           min(d.first_sample) OVER by_month AS first_month_sample,\n           max(d.last_sample) OVER by_month AS last_month_sample,\n           bool_or(d.correction) OVER by_month AS month_correction,\n           bool_or(u.crosses_month) OVER by_month AS month_gap\n    FROM calendar c LEFT JOIN day_totals d USING (day, month)\n    LEFT JOIN uncertain_days u ON u.day = c.day\n    WINDOW by_month AS (PARTITION BY c.month),\n           chronological AS (PARTITION BY c.month ORDER BY c.day ROWS UNBOUNDED PRECEDING)\n), quality AS (\n    SELECT t.*, CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,\n           CASE WHEN NOT uncertain AND NOT coalesce(correction, false) AND kwh >= 0\n                     AND first_sample <= day + interval '2 hours'\n                     AND last_sample >= LEAST(day + interval '1 day', current_local) - interval '2 hours'\n                THEN kwh END AS day_kwh\n    FROM totals t\n)\nSELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,\n       CASE WHEN day_kwh IS NOT NULL THEN\n           (CASE WHEN cumulative_kwh >= 0 THEN LEAST(cumulative_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - 6000, 0) * rate3 END) - (CASE WHEN cumulative_kwh - day_kwh >= 0 THEN LEAST(cumulative_kwh - day_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - day_kwh - 6000, 0) * rate3 END)\n       END AS day_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((LEAST(cumulative_kwh, 3900)) - (LEAST(cumulative_kwh - day_kwh, 3900))) * rate1 END AS day_tier1_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0)) - (GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0))) * rate2 END AS day_tier2_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(cumulative_kwh - 6000, 0)) - (GREATEST(cumulative_kwh - day_kwh - 6000, 0))) * rate3 END AS day_tier3_rub,\n       CASE WHEN month_kwh >= 0 THEN LEAST(month_kwh, 3900) * rate1 + GREATEST(LEAST(month_kwh, 6000) - 3900, 0) * rate2 + GREATEST(month_kwh - 6000, 0) * rate3 END AS month_rub,\n       CASE WHEN month_kwh IS NOT NULL THEN LEAST(month_kwh, 3900) END AS tier1_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN\n           GREATEST(LEAST(month_kwh, 6000) - 3900, 0)\n       END AS tier2_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN GREATEST(month_kwh - 6000, 0) END AS tier3_kwh,\n       CASE WHEN month_kwh IS NULL THEN 'Нет данных'\n            WHEN month_gap OR first_month_sample > month + interval '2 hours'\n              OR last_month_sample < LEAST(month + interval '1 month', current_local) - interval '2 hours'\n              THEN 'Неполные показания'\n            WHEN month_correction THEN 'Скачок счётчика'\n            WHEN month = date_trunc('month', current_local)::date THEN 'По сегодня'\n            ELSE 'Полный месяц' END AS status\nFROM quality LEFT JOIN tariffs ON month >= since AND month < until) AS d\nCROSS JOIN LATERAL (\n    SELECT GREATEST(d.day::timestamp AT TIME ZONE 'Europe/Moscow', $__timeFrom()::timestamptz) AS start_time,\n           LEAST((d.day + 1)::timestamp AT TIME ZONE 'Europe/Moscow', $__timeTo()::timestamptz) AS end_time\n) AS visible\n\nWHERE d.day >= ($__timeFrom()::timestamptz AT TIME ZONE 'Europe/Moscow')::date\n  AND d.day <= (($__timeTo()::timestamptz - interval '1 microsecond')\n               AT TIME ZONE 'Europe/Moscow')::date\n ORDER BY d.day"
         }
       ],
-      "description": "Один столбик на сутки по МСК. Сумма разбита на тарифные диапазоны накопленного за месяц расхода. Подсказка показывает точную плату за день, расход и среднюю ставку. За сегодня показана оценка по текущее время. При неполных показаниях остаётся пропуск.",
+      "timeFrom": "${daily_period}",
+      "hideTimeOverride": true,
+      "description": "Столбцы показывают стоимость за сутки по МСК с разбивкой по тарифным диапазонам; линия показывает расход по правой оси. За сегодня показана оценка по текущее время. При неполных показаниях остаётся пропуск.",
       "fieldConfig": {
         "defaults": {
           "min": 0,
-          "decimals": 2
+          "decimals": 2,
+          "unit": "suffix: ₽",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 0,
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal",
+              "group": "cost"
+            },
+            "axisPlacement": "left",
+            "spanNulls": false
+          }
         },
         "overrides": [
           {
@@ -433,10 +407,6 @@
               "options": "Диапазон 1"
             },
             "properties": [
-              {
-                "id": "unit",
-                "value": "suffix: ₽"
-              },
               {
                 "id": "color",
                 "value": {
@@ -453,10 +423,6 @@
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "suffix: ₽"
-              },
-              {
                 "id": "color",
                 "value": {
                   "mode": "fixed",
@@ -471,10 +437,6 @@
               "options": "Диапазон 3"
             },
             "properties": [
-              {
-                "id": "unit",
-                "value": "suffix: ₽"
-              },
               {
                 "id": "color",
                 "value": {
@@ -495,32 +457,38 @@
                 "value": "suffix: кВт·ч"
               },
               {
-                "id": "custom.hideFrom",
+                "id": "color",
                 "value": {
-                  "viz": true,
-                  "legend": true,
-                  "tooltip": true
+                  "mode": "fixed",
+                  "fixedColor": "blue"
                 }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Итого за день"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "suffix: ₽"
               },
               {
-                "id": "custom.hideFrom",
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "always"
+              },
+              {
+                "id": "custom.stacking",
                 "value": {
-                  "viz": true,
-                  "legend": true,
-                  "tooltip": true
+                  "mode": "none",
+                  "group": "consumption"
                 }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
               }
             ]
           },
@@ -535,11 +503,85 @@
                 "value": "suffix: ₽/кВт·ч"
               },
               {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "details"
+                }
+              },
+              {
                 "id": "custom.hideFrom",
                 "value": {
-                  "viz": true,
+                  "viz": false,
                   "legend": true,
-                  "tooltip": true
+                  "tooltip": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Всего за день"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: ₽"
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "details"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "viz": false,
+                  "legend": true,
+                  "tooltip": false
                 }
               }
             ]
@@ -547,13 +589,6 @@
         ]
       },
       "options": {
-        "xField": "Дата МСК",
-        "xTickLabelSpacing": 100,
-        "xTickLabelRotation": -35,
-        "xTickLabelMaxLength": 10,
-        "stacking": "normal",
-        "groupWidth": 0.75,
-        "showValue": "auto",
         "legend": {
           "showLegend": true,
           "placement": "bottom",
@@ -567,123 +602,7 @@
       }
     },
     {
-      "id": 11,
-      "type": "row",
-      "title": "История · 12 месяцев",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 22
-      },
-      "collapsed": false
-    },
-    {
-      "id": 12,
-      "type": "barchart",
-      "title": "Расход по диапазонам",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 13,
-        "w": 12,
-        "x": 0,
-        "y": 23
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT concat((ARRAY['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'])\n                  [extract(month FROM month)::integer], ' ', to_char(month, 'YY')) AS \"Месяц\",\n       round(tier1_kwh, 1) AS \"Диапазон 1\", round(tier2_kwh, 1) AS \"Диапазон 2\",\n       round(tier3_kwh, 1) AS \"Диапазон 3\"\nFROM (SELECT DISTINCT month, month_kwh, month_rub, tier1_kwh, tier2_kwh, tier3_kwh, status\nFROM (WITH requested AS (\n    SELECT date_trunc('month', ((date_trunc('month', (LEAST($__timeTo()::timestamptz, now()) - interval '1 microsecond')\n                                     AT TIME ZONE 'Europe/Moscow') - interval '11 months')\n                        AT TIME ZONE 'Europe/Moscow')::timestamptz AT TIME ZONE 'Europe/Moscow') AS first_month,\n           date_trunc('month', ((LEAST($__timeTo()::timestamptz, now()))::timestamptz - interval '1 microsecond')\n                     AT TIME ZONE 'Europe/Moscow') + interval '1 month' AS after_month,\n           now() AT TIME ZONE 'Europe/Moscow' AS current_local\n), bounds AS (\n    SELECT first_month, LEAST(after_month, current_local) AS end_local, current_local\n    FROM requested\n), tariffs(since, until, rate1, rate2, rate3) AS (\n    VALUES (date '2026-01-01', date '2026-10-01', 6.29, 6.67, 6.77),\n    (date '2026-10-01', date '2027-01-01', 7.46, 8.04, 10.86)\n),\nsamples AS (\n    SELECT e.ts AT TIME ZONE 'Europe/Moscow' AS local_ts, (e.value #>> '{}')::numeric AS reading\n    FROM events e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow') - interval '2 hours'\n      AND e.ts < (b.end_local AT TIME ZONE 'Europe/Moscow')\n), pairs AS (\n    SELECT local_ts, reading, lag(reading) OVER w AS previous,\n           lag(local_ts) OVER w AS previous_ts\n    FROM samples WINDOW w AS (ORDER BY local_ts, reading)\n), deltas AS (\n    SELECT *, local_ts::date AS day, date_trunc('month', local_ts)::date AS month,\n           local_ts - previous_ts > interval '2 hours' AS gap\n    FROM pairs\n), day_totals AS (\n    SELECT d.day, d.month, min(local_ts) AS first_sample, max(local_ts) AS last_sample,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap OR date_trunc('month', previous_ts)::date = d.month\n           ) AS kwh,\n           bool_or(reading < previous) AS correction\n    FROM deltas d CROSS JOIN bounds b\n    WHERE d.local_ts >= b.first_month\n    GROUP BY d.day, d.month\n), uncertain_days AS (\n    SELECT touched.day, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month\n    FROM deltas d\n    CROSS JOIN LATERAL unnest(ARRAY[d.day, d.previous_ts::date]) AS touched(day)\n    WHERE d.gap AND d.day <> d.previous_ts::date\n    GROUP BY touched.day\n), calendar AS (\n    SELECT series::date AS day, date_trunc('month', series)::date AS month,\n           b.current_local\n    FROM bounds b CROSS JOIN LATERAL generate_series(\n        b.first_month, date_trunc('day', b.end_local - interval '1 microsecond'),\n        interval '1 day'\n    ) AS series\n), totals AS (\n    SELECT c.*, d.kwh, d.first_sample, d.last_sample, d.correction,\n           u.day IS NOT NULL AS uncertain,\n           sum(d.kwh) OVER chronological AS cumulative_kwh,\n           sum(d.kwh) OVER by_month AS net_month_kwh,\n           min(d.first_sample) OVER by_month AS first_month_sample,\n           max(d.last_sample) OVER by_month AS last_month_sample,\n           bool_or(d.correction) OVER by_month AS month_correction,\n           bool_or(u.crosses_month) OVER by_month AS month_gap\n    FROM calendar c LEFT JOIN day_totals d USING (day, month)\n    LEFT JOIN uncertain_days u ON u.day = c.day\n    WINDOW by_month AS (PARTITION BY c.month),\n           chronological AS (PARTITION BY c.month ORDER BY c.day ROWS UNBOUNDED PRECEDING)\n), quality AS (\n    SELECT t.*, CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,\n           CASE WHEN NOT uncertain AND NOT coalesce(correction, false) AND kwh >= 0\n                     AND first_sample <= day + interval '2 hours'\n                     AND last_sample >= LEAST(day + interval '1 day', current_local) - interval '2 hours'\n                THEN kwh END AS day_kwh\n    FROM totals t\n)\nSELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,\n       CASE WHEN day_kwh IS NOT NULL THEN\n           (CASE WHEN cumulative_kwh >= 0 THEN LEAST(cumulative_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - 6000, 0) * rate3 END) - (CASE WHEN cumulative_kwh - day_kwh >= 0 THEN LEAST(cumulative_kwh - day_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - day_kwh - 6000, 0) * rate3 END)\n       END AS day_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((LEAST(cumulative_kwh, 3900)) - (LEAST(cumulative_kwh - day_kwh, 3900))) * rate1 END AS day_tier1_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0)) - (GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0))) * rate2 END AS day_tier2_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(cumulative_kwh - 6000, 0)) - (GREATEST(cumulative_kwh - day_kwh - 6000, 0))) * rate3 END AS day_tier3_rub,\n       CASE WHEN month_kwh >= 0 THEN LEAST(month_kwh, 3900) * rate1 + GREATEST(LEAST(month_kwh, 6000) - 3900, 0) * rate2 + GREATEST(month_kwh - 6000, 0) * rate3 END AS month_rub,\n       CASE WHEN month_kwh IS NOT NULL THEN LEAST(month_kwh, 3900) END AS tier1_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN\n           GREATEST(LEAST(month_kwh, 6000) - 3900, 0)\n       END AS tier2_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN GREATEST(month_kwh - 6000, 0) END AS tier3_kwh,\n       CASE WHEN month_kwh IS NULL THEN 'Нет данных'\n            WHEN month_gap OR first_month_sample > month + interval '2 hours'\n              OR last_month_sample < LEAST(month + interval '1 month', current_local) - interval '2 hours'\n              THEN 'Неполные показания'\n            WHEN month_correction THEN 'Скачок счётчика'\n            WHEN month = date_trunc('month', current_local)::date THEN 'По сегодня'\n            ELSE 'Полный месяц' END AS status\nFROM quality LEFT JOIN tariffs ON month >= since AND month < until) AS rollup) AS m ORDER BY month"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "min": 0
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Диапазон 1"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "suffix: кВт·ч"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "green"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Диапазон 2"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "suffix: кВт·ч"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "yellow"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Диапазон 3"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "suffix: кВт·ч"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "red"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "description": "Двенадцать календарных месяцев до конца выбранного периода. Октябрь 2026 — смена ставок.",
-      "options": {
-        "xField": "Месяц",
-        "stacking": "normal",
-        "groupWidth": 0.72,
-        "showValue": "never",
-        "xTickLabelRotation": -45,
-        "legend": {
-          "showLegend": true,
-          "placement": "bottom",
-          "displayMode": "list"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      }
-    },
-    {
-      "id": 13,
+      "id": 8,
       "type": "table",
       "title": "Месяцы · расход и оценка",
       "datasource": {
@@ -691,17 +610,17 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 13,
-        "w": 12,
-        "x": 12,
-        "y": 23
+        "h": 11,
+        "w": 13,
+        "x": 0,
+        "y": 15
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT to_char(month, 'YYYY-MM') AS \"Месяц\", round(month_kwh, 1) AS \"кВт·ч\",\n       round(month_rub, 2) AS \"Оценка ₽\",\n       round(month_rub / nullif(month_kwh, 0), 2) AS \"₽/кВт·ч\", status AS \"Показания\"\nFROM (SELECT DISTINCT month, month_kwh, month_rub, tier1_kwh, tier2_kwh, tier3_kwh, status\nFROM (WITH requested AS (\n    SELECT date_trunc('month', ((date_trunc('month', (LEAST($__timeTo()::timestamptz, now()) - interval '1 microsecond')\n                                     AT TIME ZONE 'Europe/Moscow') - interval '11 months')\n                        AT TIME ZONE 'Europe/Moscow')::timestamptz AT TIME ZONE 'Europe/Moscow') AS first_month,\n           date_trunc('month', ((LEAST($__timeTo()::timestamptz, now()))::timestamptz - interval '1 microsecond')\n                     AT TIME ZONE 'Europe/Moscow') + interval '1 month' AS after_month,\n           now() AT TIME ZONE 'Europe/Moscow' AS current_local\n), bounds AS (\n    SELECT first_month, LEAST(after_month, current_local) AS end_local, current_local\n    FROM requested\n), tariffs(since, until, rate1, rate2, rate3) AS (\n    VALUES (date '2026-01-01', date '2026-10-01', 6.29, 6.67, 6.77),\n    (date '2026-10-01', date '2027-01-01', 7.46, 8.04, 10.86)\n),\nsamples AS (\n    SELECT e.ts AT TIME ZONE 'Europe/Moscow' AS local_ts, (e.value #>> '{}')::numeric AS reading\n    FROM events e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow') - interval '2 hours'\n      AND e.ts < (b.end_local AT TIME ZONE 'Europe/Moscow')\n), pairs AS (\n    SELECT local_ts, reading, lag(reading) OVER w AS previous,\n           lag(local_ts) OVER w AS previous_ts\n    FROM samples WINDOW w AS (ORDER BY local_ts, reading)\n), deltas AS (\n    SELECT *, local_ts::date AS day, date_trunc('month', local_ts)::date AS month,\n           local_ts - previous_ts > interval '2 hours' AS gap\n    FROM pairs\n), day_totals AS (\n    SELECT d.day, d.month, min(local_ts) AS first_sample, max(local_ts) AS last_sample,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap OR date_trunc('month', previous_ts)::date = d.month\n           ) AS kwh,\n           bool_or(reading < previous) AS correction\n    FROM deltas d CROSS JOIN bounds b\n    WHERE d.local_ts >= b.first_month\n    GROUP BY d.day, d.month\n), uncertain_days AS (\n    SELECT touched.day, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month\n    FROM deltas d\n    CROSS JOIN LATERAL unnest(ARRAY[d.day, d.previous_ts::date]) AS touched(day)\n    WHERE d.gap AND d.day <> d.previous_ts::date\n    GROUP BY touched.day\n), calendar AS (\n    SELECT series::date AS day, date_trunc('month', series)::date AS month,\n           b.current_local\n    FROM bounds b CROSS JOIN LATERAL generate_series(\n        b.first_month, date_trunc('day', b.end_local - interval '1 microsecond'),\n        interval '1 day'\n    ) AS series\n), totals AS (\n    SELECT c.*, d.kwh, d.first_sample, d.last_sample, d.correction,\n           u.day IS NOT NULL AS uncertain,\n           sum(d.kwh) OVER chronological AS cumulative_kwh,\n           sum(d.kwh) OVER by_month AS net_month_kwh,\n           min(d.first_sample) OVER by_month AS first_month_sample,\n           max(d.last_sample) OVER by_month AS last_month_sample,\n           bool_or(d.correction) OVER by_month AS month_correction,\n           bool_or(u.crosses_month) OVER by_month AS month_gap\n    FROM calendar c LEFT JOIN day_totals d USING (day, month)\n    LEFT JOIN uncertain_days u ON u.day = c.day\n    WINDOW by_month AS (PARTITION BY c.month),\n           chronological AS (PARTITION BY c.month ORDER BY c.day ROWS UNBOUNDED PRECEDING)\n), quality AS (\n    SELECT t.*, CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,\n           CASE WHEN NOT uncertain AND NOT coalesce(correction, false) AND kwh >= 0\n                     AND first_sample <= day + interval '2 hours'\n                     AND last_sample >= LEAST(day + interval '1 day', current_local) - interval '2 hours'\n                THEN kwh END AS day_kwh\n    FROM totals t\n)\nSELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,\n       CASE WHEN day_kwh IS NOT NULL THEN\n           (CASE WHEN cumulative_kwh >= 0 THEN LEAST(cumulative_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - 6000, 0) * rate3 END) - (CASE WHEN cumulative_kwh - day_kwh >= 0 THEN LEAST(cumulative_kwh - day_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - day_kwh - 6000, 0) * rate3 END)\n       END AS day_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((LEAST(cumulative_kwh, 3900)) - (LEAST(cumulative_kwh - day_kwh, 3900))) * rate1 END AS day_tier1_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0)) - (GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0))) * rate2 END AS day_tier2_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(cumulative_kwh - 6000, 0)) - (GREATEST(cumulative_kwh - day_kwh - 6000, 0))) * rate3 END AS day_tier3_rub,\n       CASE WHEN month_kwh >= 0 THEN LEAST(month_kwh, 3900) * rate1 + GREATEST(LEAST(month_kwh, 6000) - 3900, 0) * rate2 + GREATEST(month_kwh - 6000, 0) * rate3 END AS month_rub,\n       CASE WHEN month_kwh IS NOT NULL THEN LEAST(month_kwh, 3900) END AS tier1_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN\n           GREATEST(LEAST(month_kwh, 6000) - 3900, 0)\n       END AS tier2_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN GREATEST(month_kwh - 6000, 0) END AS tier3_kwh,\n       CASE WHEN month_kwh IS NULL THEN 'Нет данных'\n            WHEN month_gap OR first_month_sample > month + interval '2 hours'\n              OR last_month_sample < LEAST(month + interval '1 month', current_local) - interval '2 hours'\n              THEN 'Неполные показания'\n            WHEN month_correction THEN 'Скачок счётчика'\n            WHEN month = date_trunc('month', current_local)::date THEN 'По сегодня'\n            ELSE 'Полный месяц' END AS status\nFROM quality LEFT JOIN tariffs ON month >= since AND month < until) AS rollup) AS m ORDER BY month DESC"
+          "rawSql": "SELECT to_char(month, 'YYYY-MM') AS \"Месяц\", round(month_kwh, 1) AS \"кВт·ч\",\n       round(month_rub, 2) AS \"Оценка ₽\",\n       round(month_rub / nullif(month_kwh, 0), 2) AS \"₽/кВт·ч\", status AS \"Показания\"\nFROM (SELECT DISTINCT month, month_kwh, month_rub, status\nFROM (WITH requested AS (\n    SELECT date_trunc('month', ((date_trunc('month', (LEAST($__timeTo()::timestamptz, now()) - interval '1 microsecond')\n                                     AT TIME ZONE 'Europe/Moscow') - interval '11 months')\n                        AT TIME ZONE 'Europe/Moscow')::timestamptz AT TIME ZONE 'Europe/Moscow') AS first_month,\n           date_trunc('month', ((LEAST($__timeTo()::timestamptz, now()))::timestamptz - interval '1 microsecond')\n                     AT TIME ZONE 'Europe/Moscow') + interval '1 month' AS after_month,\n           now() AT TIME ZONE 'Europe/Moscow' AS current_local\n), bounds AS (\n    SELECT first_month, LEAST(after_month, current_local) AS end_local, current_local\n    FROM requested\n), tariffs(since, until, rate1, rate2, rate3) AS (\n    VALUES (date '2026-01-01', date '2026-10-01', 6.29, 6.67, 6.77),\n    (date '2026-10-01', date '2027-01-01', 7.46, 8.04, 10.86)\n),\nsamples AS (\n    SELECT e.ts AT TIME ZONE 'Europe/Moscow' AS local_ts, (e.value #>> '{}')::numeric AS reading\n    FROM events e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow') - interval '2 hours'\n      AND e.ts < (b.end_local AT TIME ZONE 'Europe/Moscow')\n), pairs AS (\n    SELECT local_ts, reading, lag(reading) OVER w AS previous,\n           lag(local_ts) OVER w AS previous_ts\n    FROM samples WINDOW w AS (ORDER BY local_ts, reading)\n), deltas AS (\n    SELECT *, local_ts::date AS day, date_trunc('month', local_ts)::date AS month,\n           local_ts - previous_ts > interval '2 hours' AS gap\n    FROM pairs\n), day_totals AS (\n    SELECT d.day, d.month, min(local_ts) AS first_sample, max(local_ts) AS last_sample,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap OR date_trunc('month', previous_ts)::date = d.month\n           ) AS kwh,\n           bool_or(reading < previous) AS correction\n    FROM deltas d CROSS JOIN bounds b\n    WHERE d.local_ts >= b.first_month\n    GROUP BY d.day, d.month\n), uncertain_days AS (\n    SELECT touched.day, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month\n    FROM deltas d\n    CROSS JOIN LATERAL unnest(ARRAY[d.day, d.previous_ts::date]) AS touched(day)\n    WHERE d.gap AND d.day <> d.previous_ts::date\n    GROUP BY touched.day\n), calendar AS (\n    SELECT series::date AS day, date_trunc('month', series)::date AS month,\n           b.current_local\n    FROM bounds b CROSS JOIN LATERAL generate_series(\n        b.first_month, date_trunc('day', b.end_local - interval '1 microsecond'),\n        interval '1 day'\n    ) AS series\n), totals AS (\n    SELECT c.*, d.kwh, d.first_sample, d.last_sample, d.correction,\n           u.day IS NOT NULL AS uncertain,\n           sum(d.kwh) OVER chronological AS cumulative_kwh,\n           sum(d.kwh) OVER by_month AS net_month_kwh,\n           min(d.first_sample) OVER by_month AS first_month_sample,\n           max(d.last_sample) OVER by_month AS last_month_sample,\n           bool_or(d.correction) OVER by_month AS month_correction,\n           bool_or(u.crosses_month) OVER by_month AS month_gap\n    FROM calendar c LEFT JOIN day_totals d USING (day, month)\n    LEFT JOIN uncertain_days u ON u.day = c.day\n    WINDOW by_month AS (PARTITION BY c.month),\n           chronological AS (PARTITION BY c.month ORDER BY c.day ROWS UNBOUNDED PRECEDING)\n), quality AS (\n    SELECT t.*, CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,\n           CASE WHEN NOT uncertain AND NOT coalesce(correction, false) AND kwh >= 0\n                     AND first_sample <= day + interval '2 hours'\n                     AND last_sample >= LEAST(day + interval '1 day', current_local) - interval '2 hours'\n                THEN kwh END AS day_kwh\n    FROM totals t\n)\nSELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,\n       CASE WHEN day_kwh IS NOT NULL THEN\n           (CASE WHEN cumulative_kwh >= 0 THEN LEAST(cumulative_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - 6000, 0) * rate3 END) - (CASE WHEN cumulative_kwh - day_kwh >= 0 THEN LEAST(cumulative_kwh - day_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - day_kwh - 6000, 0) * rate3 END)\n       END AS day_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((LEAST(cumulative_kwh, 3900)) - (LEAST(cumulative_kwh - day_kwh, 3900))) * rate1 END AS day_tier1_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0)) - (GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0))) * rate2 END AS day_tier2_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(cumulative_kwh - 6000, 0)) - (GREATEST(cumulative_kwh - day_kwh - 6000, 0))) * rate3 END AS day_tier3_rub,\n       CASE WHEN month_kwh >= 0 THEN LEAST(month_kwh, 3900) * rate1 + GREATEST(LEAST(month_kwh, 6000) - 3900, 0) * rate2 + GREATEST(month_kwh - 6000, 0) * rate3 END AS month_rub,\n       CASE WHEN month_kwh IS NOT NULL THEN LEAST(month_kwh, 3900) END AS tier1_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN\n           GREATEST(LEAST(month_kwh, 6000) - 3900, 0)\n       END AS tier2_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN GREATEST(month_kwh - 6000, 0) END AS tier3_kwh,\n       CASE WHEN month_kwh IS NULL THEN 'Нет данных'\n            WHEN month_gap OR first_month_sample > month + interval '2 hours'\n              OR last_month_sample < LEAST(month + interval '1 month', current_local) - interval '2 hours'\n              THEN 'Неполные показания'\n            WHEN month_correction THEN 'Скачок счётчика'\n            WHEN month = date_trunc('month', current_local)::date THEN 'По сегодня'\n            ELSE 'Полный месяц' END AS status\nFROM quality LEFT JOIN tariffs ON month >= since AND month < until) AS rollup) AS m ORDER BY month DESC"
         }
       ],
       "description": "Двенадцать календарных месяцев до конца выбранного периода. Текущий месяц посчитан по сегодня.",
@@ -774,19 +693,7 @@
       }
     },
     {
-      "id": 14,
-      "type": "row",
-      "title": "Почасовой расход",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 36
-      },
-      "collapsed": false
-    },
-    {
-      "id": 15,
+      "id": 9,
       "type": "barchart",
       "title": "Сегодня и вчера · завершённые часы МСК",
       "datasource": {
@@ -794,10 +701,10 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 37
+        "h": 11,
+        "w": 11,
+        "x": 13,
+        "y": 15
       },
       "targets": [
         {
@@ -831,482 +738,485 @@
       }
     },
     {
-      "id": 16,
-      "type": "timeseries",
-      "title": "Расход по часам",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 37
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "\nWITH clock AS (\n    SELECT ($__timeFrom()::timestamptz) AS start_at, LEAST(now(), $__timeTo()::timestamptz) AS stop_at,\n           now() AT TIME ZONE 'Europe/Moscow' AS local_now\n), readings AS (\n    SELECT e.ts, (e.value #>> '{}')::numeric AS kwh FROM events e CROSS JOIN clock c\n    WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= c.start_at - interval '2 hours' AND e.ts < c.stop_at\n), pairs AS (\n    SELECT ts, kwh, lag(ts) OVER w AS previous_ts, lag(kwh) OVER w AS previous\n    FROM readings WINDOW w AS (ORDER BY ts, kwh)\n), hourly AS (\n    SELECT date_trunc('hour', ts AT TIME ZONE 'Europe/Moscow') AS hour,\n           sum(kwh - previous) FILTER (\n               WHERE ts - previous_ts <= interval '2 hours' AND kwh >= previous\n           ) AS kwh\n    FROM pairs CROSS JOIN clock c\n    WHERE ts >= c.start_at\n    GROUP BY 1\n)\nSELECT hour AT TIME ZONE 'Europe/Moscow' AS time, kwh AS \"Расход\" FROM hourly ORDER BY time"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 75,
-            "spanNulls": false,
-            "insertNulls": 172800000,
-            "lineInterpolation": "linear",
-            "drawStyle": "bars",
-            "lineWidth": 0
-          },
-          "unit": "suffix: кВт·ч"
-        }
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "description": "Дельты между близкими показаниями. Время расхода в паузах дольше двух часов неизвестно.",
-      "timeFrom": "24h"
-    },
-    {
-      "id": 17,
+      "id": 10,
       "type": "row",
-      "title": "Диагностика сети",
+      "title": "Подробнее · нагрузка по часам и качество сети",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 45
+        "y": 26
       },
-      "collapsed": false
-    },
-    {
-      "id": 18,
-      "type": "stat",
-      "title": "Активная P",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 5,
-        "x": 0,
-        "y": 46
-      },
-      "targets": [
+      "collapsed": true,
+      "panels": [
         {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT cs.ts AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/35'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
+          "id": 11,
+          "type": "timeseries",
+          "title": "Расход по часам",
+          "datasource": {
+            "type": "postgres",
+            "uid": "cottage-monitoring-pg"
           },
-          "unit": "suffix: Вт"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "none",
-        "graphMode": "none",
-        "textMode": "auto"
-      }
-    },
-    {
-      "id": 19,
-      "type": "stat",
-      "title": "Реактивная Q",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 5,
-        "x": 5,
-        "y": 46
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT cs.ts AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/36'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
+          "gridPos": {
+            "h": 7,
+            "w": 24,
+            "x": 0,
+            "y": 27
           },
-          "unit": "suffix: вар"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "none",
-        "graphMode": "none",
-        "textMode": "auto"
-      }
-    },
-    {
-      "id": 20,
-      "type": "stat",
-      "title": "Полная S",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 5,
-        "x": 10,
-        "y": 46
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT cs.ts AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/37'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
+          "targets": [
+            {
+              "refId": "A",
+              "rawQuery": true,
+              "format": "time_series",
+              "rawSql": "\nWITH clock AS (\n    SELECT ($__timeFrom()::timestamptz) AS start_at, LEAST(now(), $__timeTo()::timestamptz) AS stop_at,\n           now() AT TIME ZONE 'Europe/Moscow' AS local_now\n), readings AS (\n    SELECT e.ts, (e.value #>> '{}')::numeric AS kwh FROM events e CROSS JOIN clock c\n    WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= c.start_at - interval '2 hours' AND e.ts < c.stop_at\n), pairs AS (\n    SELECT ts, kwh, lag(ts) OVER w AS previous_ts, lag(kwh) OVER w AS previous\n    FROM readings WINDOW w AS (ORDER BY ts, kwh)\n), hourly AS (\n    SELECT date_trunc('hour', ts AT TIME ZONE 'Europe/Moscow') AS hour,\n           sum(kwh - previous) FILTER (\n               WHERE ts - previous_ts <= interval '2 hours' AND kwh >= previous\n           ) AS kwh\n    FROM pairs CROSS JOIN clock c\n    WHERE ts >= c.start_at\n    GROUP BY 1\n)\nSELECT hour AT TIME ZONE 'Europe/Moscow' AS time, kwh AS \"Расход\" FROM hourly ORDER BY time"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "fillOpacity": 75,
+                "spanNulls": false,
+                "insertNulls": 172800000,
+                "lineInterpolation": "linear",
+                "drawStyle": "bars",
+                "lineWidth": 0
+              },
+              "unit": "suffix: кВт·ч"
+            }
           },
-          "unit": "suffix: ВА"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "description": "Дельты между близкими показаниями. Время расхода в паузах дольше двух часов неизвестно.",
+          "timeFrom": "24h"
         },
-        "colorMode": "none",
-        "graphMode": "none",
-        "textMode": "auto"
-      }
-    },
-    {
-      "id": 21,
-      "type": "stat",
-      "title": "Коэффициент PF",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 5,
-        "x": 15,
-        "y": 46
-      },
-      "targets": [
         {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT cs.ts AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/38'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "color": {
-            "mode": "thresholds"
+          "id": 12,
+          "type": "stat",
+          "title": "Активная P",
+          "datasource": {
+            "type": "postgres",
+            "uid": "cottage-monitoring-pg"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 5,
+            "x": 0,
+            "y": 34
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "rawQuery": true,
+              "format": "table",
+              "rawSql": "SELECT cs.ts AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/35'"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "decimals": 0,
+              "color": {
+                "mode": "thresholds"
+              },
+              "unit": "suffix: Вт"
+            }
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "none",
+            "graphMode": "none",
+            "textMode": "auto"
           }
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
         },
-        "colorMode": "none",
-        "graphMode": "none",
-        "textMode": "auto"
-      }
-    },
-    {
-      "id": 22,
-      "type": "stat",
-      "title": "Частота",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 20,
-        "y": 46
-      },
-      "targets": [
         {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT cs.ts AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/7'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 1,
-          "color": {
-            "mode": "thresholds"
+          "id": 13,
+          "type": "stat",
+          "title": "Реактивная Q",
+          "datasource": {
+            "type": "postgres",
+            "uid": "cottage-monitoring-pg"
           },
-          "unit": "hertz"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
+          "gridPos": {
+            "h": 4,
+            "w": 5,
+            "x": 5,
+            "y": 34
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "rawQuery": true,
+              "format": "table",
+              "rawSql": "SELECT cs.ts AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/36'"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "decimals": 0,
+              "color": {
+                "mode": "thresholds"
+              },
+              "unit": "suffix: вар"
+            }
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "none",
+            "graphMode": "none",
+            "textMode": "auto"
+          }
         },
-        "colorMode": "none",
-        "graphMode": "none",
-        "textMode": "auto"
-      }
-    },
-    {
-      "id": 23,
-      "type": "row",
-      "title": "Мощность",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 50
-      },
-      "collapsed": false
-    },
-    {
-      "id": 24,
-      "type": "timeseries",
-      "title": "Total P",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 51
-      },
-      "targets": [
         {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) AS \"Total P\"\nFROM events e\nWHERE e.house_id = 'house' AND e.ga = '32/1/35' AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 0,
-            "spanNulls": 3600000,
-            "insertNulls": 172800000,
-            "lineInterpolation": "linear"
+          "id": 14,
+          "type": "stat",
+          "title": "Полная S",
+          "datasource": {
+            "type": "postgres",
+            "uid": "cottage-monitoring-pg"
           },
-          "unit": "watt"
-        }
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
+          "gridPos": {
+            "h": 4,
+            "w": 5,
+            "x": 10,
+            "y": 34
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "rawQuery": true,
+              "format": "table",
+              "rawSql": "SELECT cs.ts AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/37'"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "decimals": 0,
+              "color": {
+                "mode": "thresholds"
+              },
+              "unit": "suffix: ВА"
+            }
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "none",
+            "graphMode": "none",
+            "textMode": "auto"
+          }
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "description": "Активная мощность дома, Вт."
-    },
-    {
-      "id": 25,
-      "type": "timeseries",
-      "title": "Мощность по фазам (P L1/L2/L3)",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 59
-      },
-      "targets": [
         {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/13') AS \"L1\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/21') AS \"L2\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/29') AS \"L3\"\nFROM events e\nWHERE e.house_id = 'house'\n  AND e.ga IN ('32/1/13','32/1/21','32/1/29')\n  AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 0,
-            "spanNulls": 3600000,
-            "insertNulls": 172800000,
-            "lineInterpolation": "linear"
+          "id": 15,
+          "type": "stat",
+          "title": "Коэффициент PF",
+          "datasource": {
+            "type": "postgres",
+            "uid": "cottage-monitoring-pg"
           },
-          "unit": "watt"
-        }
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
+          "gridPos": {
+            "h": 4,
+            "w": 5,
+            "x": 15,
+            "y": 34
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "rawQuery": true,
+              "format": "table",
+              "rawSql": "SELECT cs.ts AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/38'"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "decimals": 2,
+              "color": {
+                "mode": "thresholds"
+              }
+            }
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "none",
+            "graphMode": "none",
+            "textMode": "auto"
+          }
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "description": "Активная мощность по фазам L1/L2/L3."
-    },
-    {
-      "id": 26,
-      "type": "row",
-      "title": "Напряжение и ток",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 67
-      },
-      "collapsed": false
-    },
-    {
-      "id": 27,
-      "type": "timeseries",
-      "title": "Urms L1/L2/L3",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 12,
-        "x": 0,
-        "y": 68
-      },
-      "targets": [
         {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/1') AS \"L1\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/3') AS \"L2\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/5') AS \"L3\"\nFROM events e\nWHERE e.house_id = 'house'\n  AND e.ga IN ('32/1/1','32/1/3','32/1/5')\n  AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 0,
-            "spanNulls": 3600000,
-            "insertNulls": 172800000,
-            "lineInterpolation": "linear"
+          "id": 16,
+          "type": "stat",
+          "title": "Частота",
+          "datasource": {
+            "type": "postgres",
+            "uid": "cottage-monitoring-pg"
           },
-          "unit": "volt"
-        }
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 20,
+            "y": 34
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "rawQuery": true,
+              "format": "table",
+              "rawSql": "SELECT cs.ts AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/1/7'"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "decimals": 1,
+              "color": {
+                "mode": "thresholds"
+              },
+              "unit": "hertz"
+            }
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "none",
+            "graphMode": "none",
+            "textMode": "auto"
+          }
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "description": "Действующее напряжение по фазам, В. Норма ~230 В."
-    },
-    {
-      "id": 28,
-      "type": "timeseries",
-      "title": "Irms L1/L2/L3",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 12,
-        "x": 12,
-        "y": 68
-      },
-      "targets": [
         {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/11') AS \"L1\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/19') AS \"L2\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/27') AS \"L3\"\nFROM events e\nWHERE e.house_id = 'house'\n  AND e.ga IN ('32/1/11','32/1/19','32/1/27')\n  AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 0,
-            "spanNulls": 3600000,
-            "insertNulls": 172800000,
-            "lineInterpolation": "linear"
+          "id": 17,
+          "type": "timeseries",
+          "title": "Total P",
+          "datasource": {
+            "type": "postgres",
+            "uid": "cottage-monitoring-pg"
           },
-          "unit": "amp"
-        }
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 38
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "rawQuery": true,
+              "format": "time_series",
+              "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) AS \"Total P\"\nFROM events e\nWHERE e.house_id = 'house' AND e.ga = '32/1/35' AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "fillOpacity": 0,
+                "spanNulls": 3600000,
+                "insertNulls": 172800000,
+                "lineInterpolation": "linear"
+              },
+              "unit": "watt"
+            }
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "description": "Активная мощность дома, Вт."
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
+        {
+          "id": 18,
+          "type": "timeseries",
+          "title": "Мощность по фазам (P L1/L2/L3)",
+          "datasource": {
+            "type": "postgres",
+            "uid": "cottage-monitoring-pg"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 46
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "rawQuery": true,
+              "format": "time_series",
+              "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/13') AS \"L1\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/21') AS \"L2\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/29') AS \"L3\"\nFROM events e\nWHERE e.house_id = 'house'\n  AND e.ga IN ('32/1/13','32/1/21','32/1/29')\n  AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "fillOpacity": 0,
+                "spanNulls": 3600000,
+                "insertNulls": 172800000,
+                "lineInterpolation": "linear"
+              },
+              "unit": "watt"
+            }
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "description": "Активная мощность по фазам L1/L2/L3."
+        },
+        {
+          "id": 19,
+          "type": "timeseries",
+          "title": "Urms L1/L2/L3",
+          "datasource": {
+            "type": "postgres",
+            "uid": "cottage-monitoring-pg"
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 12,
+            "x": 0,
+            "y": 54
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "rawQuery": true,
+              "format": "time_series",
+              "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/1') AS \"L1\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/3') AS \"L2\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/5') AS \"L3\"\nFROM events e\nWHERE e.house_id = 'house'\n  AND e.ga IN ('32/1/1','32/1/3','32/1/5')\n  AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "fillOpacity": 0,
+                "spanNulls": 3600000,
+                "insertNulls": 172800000,
+                "lineInterpolation": "linear"
+              },
+              "unit": "volt"
+            }
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "description": "Действующее напряжение по фазам, В. Норма ~230 В."
+        },
+        {
+          "id": 20,
+          "type": "timeseries",
+          "title": "Irms L1/L2/L3",
+          "datasource": {
+            "type": "postgres",
+            "uid": "cottage-monitoring-pg"
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 12,
+            "x": 12,
+            "y": 54
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "rawQuery": true,
+              "format": "time_series",
+              "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/11') AS \"L1\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/19') AS \"L2\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/1/27') AS \"L3\"\nFROM events e\nWHERE e.house_id = 'house'\n  AND e.ga IN ('32/1/11','32/1/19','32/1/27')\n  AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "fillOpacity": 0,
+                "spanNulls": 3600000,
+                "insertNulls": 172800000,
+                "lineInterpolation": "linear"
+              },
+              "unit": "amp"
+            }
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "description": "Действующий ток по фазам, А."
         }
-      },
-      "description": "Действующий ток по фазам, А."
+      ]
     }
-  ]
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "daily_period",
+        "label": "Период графика",
+        "type": "query",
+        "datasource": {
+          "type": "postgres",
+          "uid": "cottage-monitoring-pg"
+        },
+        "refresh": 1,
+        "hide": 0,
+        "multi": false,
+        "includeAll": false,
+        "skipUrlSync": false,
+        "query": "SELECT label AS __text, period AS __value FROM (VALUES (1, '30 дней', '29d/d'), (2, '7 дней', '6d/d'), (3, 'Период сверху', '')) AS periods(position, label, period) ORDER BY position",
+        "current": {
+          "text": "30 дней",
+          "value": "29d/d",
+          "selected": true
+        },
+        "options": []
+      }
+    ]
+  }
 }
