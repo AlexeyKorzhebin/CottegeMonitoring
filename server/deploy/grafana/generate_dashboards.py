@@ -22,7 +22,8 @@ LIGHTS_NOW_DESC = (
 )
 LIGHTS_HISTORY_DESC = (
     "Строб: жёлтый = ВКЛ, тёмный = выкл. Ширина полосы = сколько горел. "
-    "Наведите курсор — длительность интервала. Сырые events, без группировки по интервалу."
+    "Наведите курсор — длительность интервала. Серый = нет достоверных показаний. "
+    "События с одинаковым временем объединены; противоречивые показания отмечены серым."
 )
 LIGHT_ICON_ON = (
     "https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png"
@@ -77,7 +78,7 @@ HEAT_ZONES = [
 ]
 HEAT_RELAY_HISTORY_DESC = (
     "Строб как у света: жёлтый = реле ВКЛ (греет), тёмный = выкл. "
-    "Ширина полосы = сколько грело. Status 1/5/*, сырые events."
+    "Ширина полосы = сколько грело. Серый = нет достоверных показаний. Status 1/5/*."
 )
 
 # Zigbee воздух 33/1/* — все комнатные датчики (без чайника 33/1/37+).
@@ -482,40 +483,53 @@ def light_tiles(title, x, y, w, h, rooms: list[tuple[str, str]], cols: int, desc
     return p
 
 
-def _light_history_sql(rooms: list[tuple[str, str]]) -> str:
-    """Raw on/off events plus last state at range start (so the first strobe has duration)."""
-    cases = " ".join(f"WHEN '{ga}' THEN '{name}'" for name, ga in rooms)
-    gas = ", ".join(f"'{ga}'" for _name, ga in rooms)
-    return f"""
-WITH last_before AS (
-  SELECT DISTINCT ON (e.ga)
-    $__timeFrom()::timestamptz AS ts,
-    e.ga,
-    e.value
-  FROM events e
-  WHERE e.house_id = 'house'
-    AND e.ga IN ({gas})
-    AND e.ts < $__timeFrom()::timestamptz
-  ORDER BY e.ga, e.ts DESC
-),
-in_range AS (
-  SELECT e.ts, e.ga, e.value
-  FROM events e
-  WHERE e.house_id = 'house'
-    AND e.ga IN ({gas})
-    AND $__timeFilter(e.ts)
-)
-SELECT
-  s.ts AS time,
-  CASE WHEN lower(s.value #>> '{{}}') IN ('true','t','1') THEN 1 ELSE 0 END AS value,
-  CASE s.ga {cases} END AS metric
-FROM (
-  SELECT ts, ga, value FROM last_before
+def _light_state_ctes(rooms: list[tuple[str, str]], *, selected_rooms=False) -> str:
+    """Index-bounded anchors; conflicting simultaneous states remain unknown."""
+    room_names = _climate_ga_rooms() if selected_rooms else {}
+    gas = ", ".join(f"('{ga}', '{room_names.get(ga, name)}')" for name, ga in rooms)
+    room_filter = "WHERE room IN (${climate_room:sqlstring})" if selected_rooms else ""
+    return f"""bounds AS NOT MATERIALIZED (
+  SELECT $__timeFrom()::timestamptz AS lo,
+         greatest($__timeFrom()::timestamptz, least(now(), $__timeTo()::timestamptz)) AS hi
+), requested AS (SELECT ga FROM (VALUES {gas}) rooms(ga, room) {room_filter}), raw AS (
+  SELECT b.lo AS ts, g.ga, anchor.value, 0 AS source
+  FROM requested g CROSS JOIN bounds b
+  LEFT JOIN LATERAL (
+    SELECT e.value FROM events e
+    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts = (
+      SELECT e.ts FROM events e
+      WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts < b.lo
+      ORDER BY e.ts DESC LIMIT 1
+    )
+    OFFSET 0
+  ) anchor ON true
   UNION ALL
-  SELECT ts, ga, value FROM in_range
-) s
-ORDER BY time, metric
-""".strip()
+  SELECT e.ts, e.ga, e.value, 1 AS source FROM events e CROSS JOIN bounds b
+  WHERE e.house_id = 'house' AND e.ga IN (SELECT ga FROM requested)
+    AND e.ts >= b.lo AND e.ts < b.hi
+), decoded AS (
+  SELECT ts, ga, source, max(source) OVER (PARTITION BY ts, ga) AS latest_source, CASE
+    WHEN lower(value #>> '{{}}') IN ('true','t','1') THEN 1
+    WHEN lower(value #>> '{{}}') IN ('false','f','0') THEN 0
+  END AS state FROM raw
+), states AS (
+  SELECT ts, ga, CASE WHEN count(state) = count(*) AND min(state) = max(state)
+                     THEN min(state) END AS state
+  FROM decoded WHERE source = latest_source GROUP BY ts, ga
+)"""
+
+
+def _light_history_sql(rooms: list[tuple[str, str]], *, selected_rooms=False) -> str:
+    cases = " ".join(f"WHEN '{ga}' THEN '{name}'" for name, ga in rooms)
+    return f"""WITH {_light_state_ctes(rooms, selected_rooms=selected_rooms)}, timeline AS (
+  SELECT ts, ga, state FROM states
+  UNION ALL
+  SELECT b.hi, g.ga, last.state FROM requested g CROSS JOIN bounds b
+  LEFT JOIN LATERAL (SELECT state FROM states s WHERE s.ga = g.ga
+                     ORDER BY ts DESC LIMIT 1) last ON true
+)
+SELECT ts AS time, coalesce(state, -1) AS value, CASE ga {cases} END AS metric
+FROM timeline ORDER BY time, metric"""
 
 
 def light_history(
@@ -526,10 +540,11 @@ def light_history(
     h,
     rooms: list[tuple[str, str]],
     description: str | None = None,
+    selected_rooms: bool = False,
 ):
     """State timeline (strobe): yellow = on, dark = off, bar width = duration."""
     p = panel_common(title, "state-timeline", x, y, w, h)
-    p["targets"] = [sql_target("A", _light_history_sql(rooms), fmt="time_series")]
+    p["targets"] = [sql_target("A", _light_history_sql(rooms, selected_rooms=selected_rooms), fmt="time_series")]
     p["fieldConfig"] = {
         "defaults": {
             "decimals": 0,
@@ -538,19 +553,12 @@ def light_history(
                 "lineWidth": 0,
                 "spanNulls": True,
             },
-            "color": {"mode": "thresholds"},
-            "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                    {"color": "#3A3A3A", "value": None},
-                    {"color": "#3A3A3A", "value": 0},
-                    {"color": "#F5C400", "value": 1},
-                ],
-            },
+            "color": {"mode": "fixed", "fixedColor": "#8A8F98"},
             "mappings": [
                 {
                     "type": "value",
                     "options": {
+                        "-1": {"text": "Нет данных", "color": "#8A8F98", "index": 2},
                         "0": {"text": "выкл", "color": "#3A3A3A", "index": 0},
                         "1": {"text": "ВКЛ", "color": "#F5C400", "index": 1},
                     },
@@ -1153,15 +1161,15 @@ WITH boundaries AS (
     UNION ALL
     SELECT 1, day - interval '24 hours', at - interval '24 hours' FROM boundaries
 ), readings AS (
-    SELECT w.offset_days, ending.kwh - initial.kwh AS kwh
+    SELECT w.offset_days, ending.kwh - initial.kwh AS kwh, initial.ts AS start_sample, ending.ts AS end_sample, w.start_at, w.end_at
     FROM windows w
     LEFT JOIN LATERAL (
-        SELECT {ENERGY_VALUE} AS kwh FROM events e
+        SELECT e.ts, {ENERGY_VALUE} AS kwh FROM events e
         WHERE {ENERGY_FILTER} AND e.ts >= w.start_at - interval '2 hours' AND e.ts <= w.start_at
         ORDER BY e.ts DESC LIMIT 1
     ) initial ON true
     LEFT JOIN LATERAL (
-        SELECT {ENERGY_VALUE} AS kwh FROM events e
+        SELECT e.ts, {ENERGY_VALUE} AS kwh FROM events e
         WHERE {ENERGY_FILTER} AND e.ts >= GREATEST(w.start_at, w.end_at - interval '2 hours')
           AND e.ts <= w.end_at
         ORDER BY e.ts DESC LIMIT 1
@@ -1169,7 +1177,13 @@ WITH boundaries AS (
 )
 SELECT now() AS time,
        max(kwh) FILTER (WHERE offset_days = 0 AND kwh >= 0) AS today_kwh,
-       max(kwh) FILTER (WHERE offset_days = 1 AND kwh >= 0) AS yesterday_kwh
+       max(kwh) FILTER (WHERE offset_days = 1 AND kwh >= 0) AS yesterday_kwh,
+       string_agg(CASE offset_days WHEN 0 THEN 'Сегодня: ' ELSE 'Вчера: ' END ||
+           CASE WHEN kwh IS NULL THEN 'нет данных'
+                WHEN kwh < 0 THEN 'коррекция'
+                WHEN start_sample < start_at - interval '10 minutes'
+                  OR end_sample < end_at - interval '10 minutes' THEN '≈ слабые границы'
+                END, '; ' ORDER BY offset_days) AS quality
 FROM readings
 """.strip()
 
@@ -1240,14 +1254,89 @@ FROM hourly WHERE coalesce(kwh, archive_kwh) IS NOT NULL ORDER BY time
 """.strip()
     return query + """
 SELECT lpad(slot::text, 2, '0') || ':00' AS "Час МСК",
-       CASE WHEN slot < extract(hour FROM c.local_now) THEN coalesce(today.kwh, today.archive_kwh) END AS "Сегодня",
-       coalesce(yesterday.kwh, yesterday.archive_kwh) AS "Вчера"
+       CASE WHEN slot < extract(hour FROM c.local_now) THEN today.kwh END AS "Сегодня · счётчик/регистр",
+       CASE WHEN slot < extract(hour FROM c.local_now) AND today.kwh IS NULL THEN today.archive_kwh END AS "Сегодня · ≈ средняя мощность LM",
+       yesterday.kwh AS "Вчера · счётчик/регистр",
+       CASE WHEN yesterday.kwh IS NULL THEN yesterday.archive_kwh END AS "Вчера · ≈ средняя мощность LM"
 FROM clock c CROSS JOIN generate_series(0, 23) AS slot
 LEFT JOIN hourly today ON today.hour = date_trunc('day', c.local_now) + slot * interval '1 hour'
 LEFT JOIN hourly yesterday ON yesterday.hour =
     date_trunc('day', c.local_now) - interval '1 day' + slot * interval '1 hour'
 ORDER BY slot
 """.strip()
+
+
+
+def _overview_linked_table(title, x, y, w, h, sql, description):
+    panel = table(title, x, y, w, h, sql, description=description, field_config={
+        "defaults": {"custom": {"align": "left", "inspect": True}},
+        "overrides": [
+            {"matcher": {"id": "byName", "options": "Подробнее"},
+             "properties": [{"id": "custom.hidden", "value": True}]},
+            {"matcher": {"id": "byName", "options": "Место / устройство"},
+             "properties": [{"id": "links", "value": [{"title": "Открыть подробности",
+                 "url": "${__data.fields[Подробнее]}", "targetBlank": False}]}]},
+        ],
+    })
+    panel["options"] = {"showHeader": True, "cellHeight": "sm"}
+    return panel
+
+
+def _overview_lights_sql():
+    rows = []
+    for floor, lights, panel_id in (("1 этаж", LIGHTS_1F, 3), ("2 этаж", LIGHTS_2F, 4), ("Улица", LIGHTS_OUT, 5)):
+        rows.extend(f"('{name} · {floor}', '{ga}', '/grafana/d/cottage-lights/?viewPanel={panel_id}')"
+                    for name, ga in lights)
+    values = ",\n".join(rows)
+    return f"""WITH known AS (
+SELECT l.name, l.url, lower(cs.value #>> '{{}}') AS state
+FROM (VALUES {values}) l(name, ga, url)
+LEFT JOIN current_state cs ON cs.house_id = 'house' AND {CS_JOIN} = l.ga
+), visible AS (
+SELECT name AS "Место / устройство",
+       CASE WHEN state IN ('true','t','1') THEN 'Включён' ELSE 'Состояние неизвестно' END AS "Состояние",
+       url AS "Подробнее"
+FROM known WHERE state IN ('true','t','1') OR state IS NULL OR state NOT IN ('false','f','0')
+)
+SELECT * FROM visible
+UNION ALL SELECT 'Все помещения', 'Весь свет выключен', '/grafana/d/cottage-lights/'
+WHERE NOT EXISTS (SELECT 1 FROM visible)
+ORDER BY 2, 1"""
+
+
+def _overview_attention_sql():
+    floors = ",".join(f"('{name}', '{ga}', '{room}')"
+                      for (name, ga, _), (room, _) in zip(HEAT_ZONES, _CLIMATE_ROOMS))
+    batteries = ",".join(f"('{name}', '{ga}')" for name, ga in BATTERIES + [("PIR sensor 1", "32/7/15")])
+    return f"""WITH issues AS (
+SELECT 'Дом' AS place, 'Контроллер offline или last_seen старше 3 минут' AS issue,
+       '/grafana/d/cottage-lm-load/' AS url
+WHERE NOT EXISTS (SELECT 1 FROM houses WHERE house_id = 'house'
+  AND online_status = 'online' AND last_seen > now() - interval '3 minutes')
+UNION ALL
+SELECT z.name, 'Пол ≥28 °C: ' || round((cs.value #>> '{{}}')::numeric, 1)::text || ' °C',
+       '/grafana/d/cottage-climate/?var-climate_room=' || replace(z.room, ' ', '%20')
+FROM (VALUES {floors}) z(name, ga, room)
+JOIN current_state cs ON cs.house_id = 'house' AND {CS_JOIN} = z.ga
+WHERE CASE WHEN jsonb_typeof(cs.value) = 'number' THEN (cs.value #>> '{{}}')::numeric >= 28 ELSE false END
+UNION ALL
+SELECT b.name, CASE WHEN jsonb_typeof(cs.value) = 'number'
+  THEN 'Заменить батарейку: ' || round((cs.value #>> '{{}}')::numeric)::text || ' %'
+  ELSE 'Заряд батарейки неизвестен' END,
+       '/grafana/d/cottage-batteries/?var-battery=' || b.ga
+FROM (VALUES {batteries}) b(name, ga)
+LEFT JOIN current_state cs ON cs.house_id = 'house' AND {CS_JOIN} = b.ga
+WHERE CASE WHEN jsonb_typeof(cs.value) = 'number' THEN (cs.value #>> '{{}}')::numeric < 20 ELSE true END
+UNION ALL
+SELECT 'Электроэнергия', coalesce(status, 'Нет данных') || CASE WHEN kwh IS NOT NULL AND rub IS NULL THEN ' · Тариф не задан' ELSE '' END,
+       '/grafana/d/cottage-energy/'
+FROM ({energy_current_month_sql()}) m
+WHERE status IS NULL OR status NOT IN ('По сегодня', 'Полный месяц') OR (kwh IS NOT NULL AND rub IS NULL)
+)
+SELECT place AS "Место / устройство", issue AS "Что проверить", url AS "Подробнее" FROM issues
+UNION ALL SELECT 'Дом', 'По проверенным показателям отклонений нет', '/grafana/d/cottage-climate/'
+WHERE NOT EXISTS (SELECT 1 FROM issues)
+ORDER BY 1"""
 
 
 def overview():
@@ -1265,20 +1354,23 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/1/35'""".strip(),
     ))
     daily = stat(
         "Расход сегодня", 10, y, 7, 4,
-        f'''SELECT today_kwh AS "Сегодня", yesterday_kwh AS "Вчера к этому времени"
+        f'''SELECT today_kwh AS "Сегодня", yesterday_kwh AS "Вчера к этому времени",
+       coalesce(quality, 'По показаниям') AS "Качество сравнения"
 FROM ({energy_current_day_sql()}) AS totals''',
-        unit="suffix: кВт·ч", decimals=2, no_value="нет данных",
+        unit="suffix: кВт·ч", decimals=1, no_value="нет данных", reduce_fields="/.*/",
         graph_mode="none", text_mode="value_and_name", color_mode="none",
-        description="Сегодня и вчера от полуночи до одного и того же времени по МСК.",
+        description="Расход сегодня и вчера до текущего времени МСК между последними показаниями перед границами. «≈ слабые границы»: показания отстают более 10 минут (максимум два часа); сравнение приблизительно. Пропуск или коррекция указаны отдельно.",
     )
     daily["options"]["orientation"] = "horizontal"
+    daily["fieldConfig"]["overrides"] = [{"matcher": {"id": "byName", "options": "Качество сравнения"},
+        "properties": [{"id": "unit", "value": "string"}, {"id": "noValue", "value": ""}]}]
     panels.append(daily)
     month_sql = energy_current_month_sql()
     month = stat(
         "С начала месяца", 17, y, 7, 4,
-        f'''SELECT kwh AS "Расход", rub AS "Стоимость" FROM ({month_sql}) AS totals''',
+        f'''SELECT kwh AS "Расход", rub AS "Стоимость",\n       CASE WHEN kwh IS NOT NULL AND rub IS NULL THEN 'Тариф не задан'\n            ELSE coalesce(status, 'Нет данных') END AS "Качество расчёта"\nFROM ({month_sql}) AS totals''',
         decimals=2, no_value="нет данных", graph_mode="none",
-        text_mode="value_and_name", color_mode="none",
+        text_mode="value_and_name", color_mode="none", reduce_fields="/.*/",
         description="Потребление за текущий месяц по МСК и оценка платы по тарифным диапазонам.",
     )
     month["options"]["orientation"] = "horizontal"
@@ -1338,93 +1430,20 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} LIKE '1/2/%'
     )
     y += 7
 
-    panels.append(row("Свет", y))
-    y += 1
-    light_height = 12
-    panels.append(light_tiles("1 этаж", 0, y, 10, light_height, LIGHTS_1F, cols=3))
-    panels.append(light_tiles("2 этаж", 10, y, 10, light_height, LIGHTS_2F, cols=3))
-    panels.append(light_tiles("Улица", 20, y, 4, light_height, LIGHTS_OUT, cols=1))
-    y += light_height
+    panels.append(_overview_linked_table(
+        "Где включён свет", 0, y, 12, 8, _overview_lights_sql(),
+        "Показаны включённые и неизвестные статусы 1/2/*. Пустой список подтверждён явно; снимок состояния не подтверждает связь с датчиком.",
+    ))
+    panels.append(_overview_linked_table(
+        "Что требует внимания", 12, y, 12, 8, _overview_attention_sql(),
+        "Проверки: доступность контроллера (3 мин), физическая температура пола ≥28 °C, батарейки <20% или без заряда, качество месячного расчёта. Давность KNX не доказывает отсутствие связи Zigbee.",
+    ))
+    y += 8
 
     panels.append(row("Тёплые полы", y))
     y += 1
     panels.append(heat_tiles("Реле зон", 0, y, 24, 5))
     y += 5
-
-    panels.append(row("Температура и влажность в помещениях (воздух 33/1/*)", y))
-    y += 1
-    panels.append(
-        table(
-            "Воздух °C",
-            0,
-            y,
-            12,
-            8,
-            f"""
-SELECT
-  CASE o.ga
-    WHEN '33/1/7' THEN 'Гостиная'
-    WHEN '33/1/13' THEN 'Кухня'
-    WHEN '33/1/4' THEN 'Спальня 1эт'
-    WHEN '33/1/28' THEN 'Холл 1эт'
-    WHEN '33/1/10' THEN 'Ванная 1эт'
-    WHEN '33/1/1' THEN 'Серверная'
-    WHEN '33/1/34' THEN 'Гостевая'
-    WHEN '33/1/22' THEN 'Настя'
-    WHEN '33/1/19' THEN 'Тим'
-    WHEN '33/1/16' THEN 'Кабинет'
-    WHEN '33/1/25' THEN 'Холл 2эт'
-    WHEN '33/1/31' THEN 'Ванная 2эт'
-    ELSE o.name
-  END AS room,
-  round({CS_NUM}::numeric, 2) AS temp_c,
-  cs.ts AS updated
-FROM objects o
-JOIN current_state cs ON cs.house_id = o.house_id AND {CS_JOIN} = o.ga
-WHERE o.house_id = 'house'
-  AND o.tags LIKE '%temperature%'
-  AND o.ga LIKE '33/1/%'
-ORDER BY room
-""".strip(),
-            description="Температура воздуха в помещении (Zigbee 33/1/*), не пол.",
-        )
-    )
-    panels.append(
-        table(
-            "Влажность %",
-            12,
-            y,
-            12,
-            8,
-            f"""
-SELECT
-  CASE o.ga
-    WHEN '33/1/8' THEN 'Гостиная'
-    WHEN '33/1/14' THEN 'Кухня'
-    WHEN '33/1/5' THEN 'Спальня 1эт'
-    WHEN '33/1/29' THEN 'Холл 1эт'
-    WHEN '33/1/11' THEN 'Ванная 1эт'
-    WHEN '33/1/2' THEN 'Серверная'
-    WHEN '33/1/35' THEN 'Гостевая'
-    WHEN '33/1/23' THEN 'Настя'
-    WHEN '33/1/20' THEN 'Тим'
-    WHEN '33/1/17' THEN 'Кабинет'
-    WHEN '33/1/26' THEN 'Холл 2эт'
-    WHEN '33/1/32' THEN 'Ванная 2эт'
-    ELSE o.name
-  END AS room,
-  round({CS_NUM}::numeric, 0) AS humidity_pct,
-  cs.ts AS updated
-FROM objects o
-JOIN current_state cs ON cs.house_id = o.house_id AND {CS_JOIN} = o.ga
-WHERE o.house_id = 'house'
-  AND o.tags LIKE '%humidity%'
-  AND o.ga LIKE '33/1/%'
-ORDER BY room
-""".strip(),
-            description="Влажность воздуха в помещениях (Zigbee 33/1/*).",
-        )
-    )
 
     result = dashboard(
         "Cottage — Overview",
@@ -1458,7 +1477,17 @@ def energy():
     _PANEL_ID = 0
     panels = [supplier_meter(0)]
     summary_sql = f"""SELECT kwh, rub, remaining_kwh,
-       CASE tier WHEN 1 THEN rate1 WHEN 2 THEN rate2 WHEN 3 THEN rate3 END AS rate
+       CASE tier WHEN 1 THEN rate1 WHEN 2 THEN rate2 WHEN 3 THEN rate3 END AS rate,
+       status AS consumption_quality,
+       CASE WHEN kwh IS NULL THEN 'Нет данных'
+            WHEN rate1 IS NULL OR rate2 IS NULL OR rate3 IS NULL THEN 'Тариф не задан'
+            WHEN status IN ('Неполные показания', 'Скачок счётчика') THEN 'Оценка · ' || status
+            ELSE 'Оценка' END AS cost_quality,
+       CASE WHEN kwh IS NULL THEN 'Нет данных'
+            WHEN status IN ('Неполные показания', 'Скачок счётчика') THEN 'Ориентировочно · ' || status
+            WHEN remaining_kwh IS NULL THEN 'Третий диапазон' ELSE 'По показаниям' END AS threshold_quality,
+       CASE WHEN rate1 IS NULL OR rate2 IS NULL OR rate3 IS NULL THEN 'Тариф не задан'
+            ELSE 'Диапазон ' || tier::text END AS rate_quality
 FROM ({energy_current_month_sql()}) AS m"""
     summary_id = len(panels) + 1
     for x, width, title, field, unit, description in (
@@ -1475,9 +1504,13 @@ FROM ({energy_current_month_sql()}) AS m"""
             title, x, 0, width, 4, summary_sql if field == "kwh" else None,
             unit=unit, decimals=2 if field in ("rub", "rate") else 1,
             graph_mode="none", text_mode="value", color_mode="none",
-            no_value="Нет ставки" if field == "rate" else "—", description=description,
-            reduce_fields=f"/^{field}$/",
+            no_value="Тариф не задан" if field == "rate" else "Нет данных" if field == "rub" else "—", description=description,
+            reduce_fields="/^(" + field + "|" + {"kwh": "consumption_quality", "rub": "cost_quality",
+                "remaining_kwh": "threshold_quality", "rate": "rate_quality"}[field] + ")$/",
         )
+        panel["options"].update({"orientation": "horizontal", "text": {"valueSize": 17}})
+        panel["fieldConfig"]["overrides"] = [{"matcher": {"id": "byRegexp", "options": ".*_quality"},
+            "properties": [{"id": "unit", "value": "string"}]}]
         if field != "kwh":
             reuse_panel_query(panel, summary_id)
         if field == "rate":
@@ -1497,11 +1530,12 @@ FROM ({energy_current_month_sql()}) AS m"""
 SELECT to_char(d.day, 'DD.MM.YYYY') AS "День", d.day_kwh AS "кВт·ч",
        round(d.day_rub, 2) AS "Оценка ₽", d.day_rub / nullif(d.day_kwh, 0) AS "₽/кВт·ч",
        d.day_tier1_rub AS "Диапазон 1", d.day_tier2_rub AS "Диапазон 2", d.day_tier3_rub AS "Диапазон 3",
-       CASE d.day_source WHEN 1 THEN 'Оценка по остатку за двое суток'
+       concat_ws('; ', CASE d.day_source WHEN 1 THEN 'Оценка по остатку за двое суток'
             WHEN 2 THEN 'Суточный итог контроллера' WHEN 3 THEN 'Разность крайних показаний'
             ELSE CASE WHEN d.day_kwh IS NULL THEN 'Нет данных'
                       WHEN d.day = (now() AT TIME ZONE '{ENERGY_TIMEZONE}')::date THEN 'По сегодня' END
-       END AS "Показания", d.day IN ({changes}) AS "Смена тарифа"
+       END, CASE WHEN d.day_kwh IS NOT NULL AND d.day_rub IS NULL
+                 THEN 'Тариф не задан' END) AS "Показания", d.day IN ({changes}) AS "Смена тарифа"
 FROM ({energy_selected_days_sql()}) AS d
 ORDER BY d.day"""
     daily = calendar_chart(
@@ -1514,7 +1548,10 @@ ORDER BY d.day"""
 
     monthly_sql = f"""
 SELECT to_char(m.month, 'MM.YYYY') AS "Месяц", month_kwh AS "кВт·ч", round(month_rub, 2) AS "Оценка ₽",
-       average_rate AS "₽/кВт·ч", status AS "Показания", m.month IN ({changes}) AS "Смена тарифа",
+       average_rate AS "₽/кВт·ч",
+       concat_ws('; ', status, CASE WHEN month_kwh IS NOT NULL AND month_rub IS NULL
+                                   THEN 'Тариф не задан' END) AS "Показания",
+       m.month IN ({changes}) AS "Смена тарифа",
        CASE WHEN m.month = date_trunc('month', now() AT TIME ZONE '{ENERGY_TIMEZONE}')::date
             THEN 'по ' || to_char(now() AT TIME ZONE '{ENERGY_TIMEZONE}', 'DD.MM') END AS "По дату",
        tier1_rub AS "Диапазон 1", tier2_rub AS "Диапазон 2", tier3_rub AS "Диапазон 3"
@@ -1556,8 +1593,8 @@ FROM ({energy_monthly_history_sql()}) m ORDER BY m.month DESC"""
 
     compare = panel_common("Сегодня и вчера · завершённые часы МСК", "barchart", 13, 24, 11, 11)
     compare["targets"] = [sql_target("A", energy_hour_sql(today_comparison=True), fmt="table")]
-    compare["description"] = "Сравнение привязано к сегодняшней и вчерашней датам по МСК. Текущий неполный час исключён."
-    compare["fieldConfig"] = {"defaults": {"unit": "suffix: кВт·ч", "min": 0}}
+    compare["description"] = "Сравнение привязано к сегодняшней и вчерашней датам по МСК. Текущий неполный час сегодня исключён; вчера показаны все завершённые часы. Источник виден в легенде; оценка по средней мощности LM приблизительна. Пустой час — нет пригодных данных. Границы счётчика могут отклоняться до 10 минут."
+    compare["fieldConfig"] = {"defaults": {"unit": "suffix: кВт·ч", "min": 0, "decimals": 1}}
     compare["options"] = {
         "xField": "Час МСК", "stacking": "none", "groupWidth": 0.82, "xTickLabelRotation": -45,
         "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
@@ -1940,6 +1977,7 @@ ORDER BY z.zone
             12,
             heat_relays,
             description=HEAT_RELAY_HISTORY_DESC,
+            selected_rooms=True,
         )
     )
 
@@ -2000,40 +2038,31 @@ ORDER BY o.ga""",
 
 
 def _light_hours_sql(rooms: list[tuple[str, str]]) -> str:
-    """Hours ON per room over the panel range (state at range start is seeded)."""
     cases = " ".join(f"WHEN '{ga}' THEN '{name}'" for name, ga in rooms)
-    gas = ", ".join(f"'{ga}'" for _name, ga in rooms)
-    return f"""
-WITH seeded AS (
-  SELECT $__timeFrom()::timestamptz AS ts, e.ga, e.value
-  FROM (
-    SELECT DISTINCT ON (ga) ga, value
-    FROM events
-    WHERE house_id = 'house' AND ga IN ({gas})
-      AND ts < $__timeFrom()::timestamptz
-    ORDER BY ga, ts DESC
-  ) e
-  UNION ALL
-  SELECT e.ts, e.ga, e.value
-  FROM events e
-  WHERE e.house_id = 'house' AND e.ga IN ({gas}) AND $__timeFilter(e.ts)
-),
-d AS (
-  SELECT s.ga, s.ts,
-         CASE WHEN lower(s.value #>> '{{}}') IN ('true','t','1') THEN 1 ELSE 0 END AS on,
-         lead(s.ts) OVER (PARTITION BY s.ga ORDER BY s.ts) AS next_ts
-  FROM seeded s
+    return f"""WITH {_light_state_ctes(rooms)}, durations AS (
+  SELECT ga, state, extract(epoch FROM (
+    lead(ts, 1, (SELECT hi FROM bounds)) OVER (PARTITION BY ga ORDER BY ts) - ts
+  )) AS seconds FROM states
 )
-SELECT
-  CASE d.ga {cases} END AS room,
-  round((sum(EXTRACT(EPOCH FROM (coalesce(d.next_ts, least(now(), $__timeTo()::timestamptz)) - d.ts)))
-         FILTER (WHERE d.on = 1))::numeric / 3600.0, 2) AS hours
-FROM d
-GROUP BY d.ga
-HAVING sum(EXTRACT(EPOCH FROM (coalesce(d.next_ts, least(now(), $__timeTo()::timestamptz)) - d.ts)))
-       FILTER (WHERE d.on = 1) > 0
-ORDER BY hours DESC
-""".strip()
+SELECT CASE ga {cases} END AS room,
+       CASE WHEN coalesce(sum(seconds) FILTER (WHERE state IS NULL), 0) = 0
+            AND (SELECT hi > lo FROM bounds)
+            THEN coalesce(sum(seconds) FILTER (WHERE state = 1), 0) END AS seconds,
+       CASE WHEN coalesce(sum(seconds) FILTER (WHERE state IS NOT NULL), 0) > 0
+            THEN coalesce(sum(seconds) FILTER (WHERE state = 1), 0) END AS known_on_seconds,
+       coalesce(sum(seconds) FILTER (WHERE state IS NULL), 0) AS unknown_seconds
+FROM durations GROUP BY ga ORDER BY seconds DESC NULLS LAST, room"""
+
+
+def _light_duration_display_sql(rooms: list[tuple[str, str]]) -> str:
+    # Explicit hours/minutes preserve the selected window even beyond one day.
+    fields = ["seconds", "known_on_seconds", "unknown_seconds"]
+    display = ",\n".join(
+        f"CASE WHEN {field} IS NOT NULL THEN floor({field}/3600)::text || ' ч ' || "
+        f"floor(mod({field},3600)/60)::text || ' мин' END AS {field}"
+        for field in fields
+    )
+    return f"SELECT room, {display} FROM ({_light_hours_sql(rooms)}) totals ORDER BY totals.seconds DESC NULLS LAST, room"
 
 
 def lights():
@@ -2045,11 +2074,10 @@ def lights():
     y += 2
     panels.append(row("Сейчас", y))
     y += 1
-    panels.append(light_tiles("1 этаж", 0, y, 24, 10, LIGHTS_1F, cols=5))
-    y += 10
-    panels.append(light_tiles("2 этаж", 0, y, 16, 10, LIGHTS_2F, cols=4))
-    panels.append(light_tiles("Улица", 16, y, 8, 10, LIGHTS_OUT, cols=3))
-    y += 10
+    panels.append(light_tiles("1 этаж", 0, y, 12, 7, LIGHTS_1F, cols=5))
+    panels.append(light_tiles("2 этаж", 12, y, 12, 7, LIGHTS_2F, cols=4))
+    panels.append(light_tiles("Улица", 0, y + 7, 24, 4, LIGHTS_OUT, cols=3))
+    y += 11
     panels.append(row("История", y))
     y += 1
     panels.append(light_history("1 этаж", 0, y, 24, 9, LIGHTS_1F))
@@ -2062,46 +2090,27 @@ def lights():
     y += 1
     panels.append(
         table(
-            "Часы горения по комнатам",
+            "Время горения по комнатам",
             0,
             y,
             24,
             10,
-            _light_hours_sql(LIGHTS_1F + LIGHTS_2F + LIGHTS_OUT),
+            _light_duration_display_sql(LIGHTS_1F + LIGHTS_2F + LIGHTS_OUT),
             description=(
                 "Суммарное время в состоянии ON за выбранный период. "
                 "Считается по событиям 1/2/*, состояние на начало периода учитывается. "
-                "Шкала: зелёный до 2 ч, жёлтый до 4, оранжевый до 6, красный больше."
+                "Время показано в часах и минутах; пустой итог означает неполную историю. "
+                "Подтверждённое время включения учитывает только участки с показаниями; "
+                "«Без показаний» показывает длительность пробелов истории."
             ),
             field_config={
-                "defaults": {},
-                "overrides": [
-                    {
-                        "matcher": {"id": "byName", "options": "hours"},
-                        "properties": [
-                            {"id": "unit", "value": "h"},
-                            {"id": "decimals", "value": 1},
-                            {"id": "min", "value": 0},
-                            {"id": "max", "value": 8},
-                            {
-                                "id": "custom.cellOptions",
-                                "value": {"type": "gauge", "mode": "gradient"},
-                            },
-                            {
-                                "id": "thresholds",
-                                "value": {
-                                    "mode": "absolute",
-                                    "steps": [
-                                        {"color": "semi-dark-green", "value": None},
-                                        {"color": "semi-dark-yellow", "value": 2},
-                                        {"color": "orange", "value": 4},
-                                        {"color": "semi-dark-red", "value": 6},
-                                    ],
-                                },
-                            },
-                        ],
-                    }
-                ],
+                "defaults": {"decimals": 0, "noValue": "Нет полной истории"},
+                "overrides": [{"matcher": {"id": "byName", "options": field},
+                               "properties": [{"id": "displayName", "value": label}]}
+                              for field, label in [("room", "Комната"),
+                                                   ("seconds", "Горело за период"),
+                                                   ("known_on_seconds", "Подтверждено включение"),
+                                                   ("unknown_seconds", "Без показаний")]],
             },
         )
     )
@@ -2236,16 +2245,6 @@ LOAD_THRESHOLDS = {
 }
 
 
-def _load_latest_sql(ga: str) -> str:
-    return f"""
-SELECT e.ts AS time, {NUM} AS value
-FROM events e
-WHERE e.house_id = 'house' AND e.ga = '{ga}'
-ORDER BY e.ts DESC
-LIMIT 1
-""".strip()
-
-
 def _load_num_overrides(colnames: list[str]) -> list[dict]:
     """Color numeric table cells by the same loadavg thresholds."""
     return [
@@ -2276,56 +2275,24 @@ def lm_load():
     panels.append(row("Сейчас (loadavg LM)", y))
     y += 1
 
-    for i, (title, ga, desc) in enumerate(
-        [
-            ("load1", "34/1/6", "Средняя загрузка за 1 мин (GA 34/1/6)."),
-            ("load5", "34/1/7", "Средняя загрузка за 5 мин (GA 34/1/7)."),
-            ("load15", "34/1/8", "Средняя загрузка за 15 мин (GA 34/1/8). Алерт при >2.0."),
-        ]
-    ):
-        p = stat(
-            title,
-            i * 4,
-            y,
-            4,
-            4,
-            _load_latest_sql(ga),
-            decimals=2,
-            description=desc,
-            color_mode="background",
-            graph_mode="none",
-            text_mode="value",
-        )
-        p["fieldConfig"]["defaults"]["thresholds"] = LOAD_THRESHOLDS
-        p["fieldConfig"]["defaults"]["color"] = {"mode": "thresholds"}
-        panels.append(p)
-
-    panels.append(
-        table(
-            "Порог алерта",
-            12,
-            y,
-            12,
-            4,
-            """
-SELECT
-  'load15 > 2.0 for 10m' AS rule,
-  'warning' AS severity,
-  'Telegram · team=cottage' AS notify
-""".strip(),
-            description="Grafana alert: cottage-lm-load15-high → cottage-telegram.",
-        )
+    current = stat(
+        "load15 · порог 2,0", 0, y, 5, 6,
+        f"""SELECT (
+  SELECT {NUM} FROM events e
+  WHERE e.house_id = 'house' AND e.ga = '34/1/8'
+    AND e.ts BETWEEN now() - interval '15 minutes' AND now()
+  ORDER BY e.ts DESC LIMIT 1
+) AS value""",
+        decimals=2, graph_mode="none", text_mode="value",
+        no_value="Нет свежих измерений",
+        mappings=[{"type": "special", "options": {"match": "null",
+                   "result": {"text": "Нет свежих измерений", "color": "orange"}}}],
+        description="Последнее измерение за 15 минут. Предупреждение в Telegram при load15 > 2,0 в течение 10 минут.",
     )
-    y += 4
-
-    panels.append(row("История", y))
-    y += 1
+    current["fieldConfig"]["defaults"]["thresholds"] = LOAD_THRESHOLDS
+    panels.append(current)
     ts = timeseries(
-        "Loadavg LM (1 / 5 / 15 мин)",
-        0,
-        y,
-        24,
-        10,
+        "Loadavg LM (1 / 5 / 15 мин)", 5, y, 19, 9,
         f"""
 SELECT
   $__timeGroupAlias(e.ts, $__interval),
@@ -2338,14 +2305,13 @@ WHERE e.house_id = 'house'
   AND $__timeFilter(e.ts)
 GROUP BY 1 ORDER BY 1
 """.strip(),
-        description=(
-            "Зелёный <1.0 · жёлтый 1.0–1.5 · оранжевый 1.5–2.0 · красный >2.0. "
-            "Линия 2.0 — порог алерта load15. Цифры сверху — цвет фона по тем же порогам."
-        ),
+        description="Три интервала усреднения за выбранный период. Линия 2,0 — порог предупреждения для load15.",
     )
-    ts["fieldConfig"]["defaults"]["thresholds"] = LOAD_THRESHOLDS
-    ts["fieldConfig"]["defaults"]["color"] = {"mode": "palette-classic"}
-    ts["fieldConfig"]["defaults"]["custom"]["thresholdsStyle"] = {"mode": "line+area"}
+    ts["fieldConfig"]["defaults"]["thresholds"] = {
+        "mode": "absolute", "steps": [{"color": "transparent", "value": None}, {"color": "orange", "value": 2.0}]
+    }
+    ts["fieldConfig"]["defaults"]["custom"]["thresholdsStyle"] = {"mode": "dashed"}
+    ts["options"]["legend"]["calcs"] = ["lastNotNull"]
     panels.append(ts)
     y += 10
 
@@ -2353,57 +2319,49 @@ GROUP BY 1 ORDER BY 1
     y += 1
     panels.append(
         table(
-            "Суточные avg / p50 / p95 / max",
-            0,
-            y,
-            24,
-            10,
+            "Суточная нагрузка за последние 14 дней", 0, y, 24, 12,
             f"""
-WITH e AS (
-  SELECT
-    e.ga,
-    (e.ts AT TIME ZONE 'Europe/Moscow')::date AS day,
-    {NUM} AS v
-  FROM events e
-  WHERE e.house_id = 'house'
-    AND e.ga IN ('34/1/6','34/1/7','34/1/8')
-    AND e.ts > now() - interval '14 days'
+WITH bounds AS NOT MATERIALIZED (
+  SELECT (now() AT TIME ZONE 'Europe/Moscow')::date AS today
+), measurements AS (
+  SELECT (e.ts AT TIME ZONE 'Europe/Moscow')::date AS day, e.ga, {NUM} AS v
+  FROM events e CROSS JOIN bounds b
+  WHERE e.house_id = 'house' AND e.ga IN ('34/1/6','34/1/7','34/1/8')
+    AND e.ts >= (b.today - 13)::timestamp AT TIME ZONE 'Europe/Moscow'
+    AND e.ts <= now()
+), stats AS (
+  SELECT day, ga, count(v) AS n, round(avg(v)::numeric, 3) AS avg,
+         round(percentile_cont(0.5) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p50,
+         round(percentile_cont(0.95) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p95,
+         round(max(v)::numeric, 3) AS max
+  FROM measurements GROUP BY day, ga
 )
-SELECT
-  day,
-  CASE ga
-    WHEN '34/1/6' THEN 'load1'
-    WHEN '34/1/7' THEN 'load5'
-    WHEN '34/1/8' THEN 'load15'
-  END AS metric,
-  count(*) AS n,
-  round(avg(v)::numeric, 3) AS avg,
-  round(percentile_cont(0.5) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p50,
-  round(percentile_cont(0.95) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p95,
-  round(max(v)::numeric, 3) AS max
-FROM e
-WHERE v IS NOT NULL
-GROUP BY day, ga
-ORDER BY day DESC, metric
+SELECT to_char(b.today - days.ago, 'DD.MM.YYYY') AS "Дата", metric.name AS "Метрика",
+       coalesce(s.n, 0) AS "Замеров", s.avg AS "Средняя", s.p50, s.p95, s.max AS "Максимум",
+       CASE WHEN s.n IS NULL THEN 'Нет данных' WHEN days.ago = 0 THEN 'Неполные сутки' END AS "Примечание"
+FROM bounds b CROSS JOIN generate_series(0, 13) AS days(ago)
+CROSS JOIN (VALUES ('34/1/6','load1',1),('34/1/7','load5',2),('34/1/8','load15',3)) metric(ga,name,pos)
+LEFT JOIN stats s ON s.day = b.today - days.ago AND s.ga = metric.ga
+ORDER BY days.ago, metric.pos
 """.strip(),
-            description=(
-                "Ячейки avg/p50/p95/max окрашены: "
-                "зелёный <1 · жёлтый ≥1 · оранжевый ≥1.5 · красный ≥2."
-            ),
-            field_config={
-                "defaults": {},
-                "overrides": _load_num_overrides(["avg", "p50", "p95", "max"]),
-            },
+            description="14 календарных дат по Москве, включая сегодня. Средняя, медиана, 95-й процентиль и максимум по полученным измерениям.",
+            field_config={"defaults": {"noValue": "—"},
+                          "overrides": _load_num_overrides(["Средняя", "p50", "p95", "Максимум"])},
         )
     )
 
-    return dashboard(
+    result = dashboard(
         "Cottage — LM Load",
         "cottage-lm-load",
         panels,
         ["cottage", "load", "logicmachine"],
         refresh="1m",
     )
+    # Existing links to load15, history and the daily table remain valid.
+    for panel, panel_id in zip(panels, (1, 2, 5, 8, 9, 10)):
+        panel["id"] = panel_id
+    result["timezone"] = "Europe/Moscow"
+    return result
 
 
 # −1 нет данных — красный. Живая шкала: <60 зелёный, 60–75 жёлтый, 75–80 оранжевый, >80 красный.
@@ -2485,8 +2443,19 @@ AI_VRAM_FREE_THRESHOLDS = {
 def _ai_srv_heartbeat_sql() -> str:
     gas = ", ".join(f"'{ga}'" for ga in AI_SRV_HEARTBEAT_GAS)
     return f"""(
-  SELECT max(e.ts) FROM events e
-  WHERE e.house_id = 'house' AND e.ga IN ({gas})
+  SELECT max(m.ts) FROM unnest(ARRAY[{gas}]) g(ga)
+  CROSS JOIN LATERAL (
+    SELECT e.ts, e.value FROM events e
+    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()
+    ORDER BY e.ts DESC LIMIT 1
+  ) m
+  WHERE (m.value #>> '{{}}')::double precision >= 0
+    AND NOT EXISTS (
+      SELECT 1 FROM (
+        SELECT e.value FROM events e WHERE e.house_id = 'house'
+          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1
+      ) availability WHERE lower(availability.value #>> '{{}}') IN ('false','f','0')
+    )
 )"""
 
 
@@ -2507,7 +2476,7 @@ SELECT now() AS time,
   CASE
     WHEN {_ai_srv_heartbeat_sql()} > now() - interval '{AI_SRV_FRESH}'
     THEN (
-      SELECT {value_expr}
+      SELECT CASE WHEN {NUM} < 0 THEN NULL ELSE {value_expr} END
       FROM events e
       WHERE e.house_id = 'house' AND e.ga = '{ga}'
       ORDER BY e.ts DESC
@@ -2631,80 +2600,64 @@ LIMIT 1
 
 
 def _ai_events_ts_sql(series: list[tuple[str, str]], *, expr_by_ga: dict | None = None) -> str:
-    """Wide history with hold: seed last value at range start/end.
+    """Bounded per-GA index scans; only VRAM has evidenced skip-unchanged hold.
 
-    VRAM (and other skip-unchanged GAs) can have no points inside a short window;
-    without boundary seeds Grafana drops the series entirely. Same idea as lights
-    state-timeline last_before, plus last_at_end so the line reaches \"now\".
+    A current snapshot never establishes earlier values. Boundary lookup includes
+    its timestamp condition before LIMIT, so a future snapshot cannot seed history.
     """
     expr_by_ga = expr_by_ga or {}
     avgs = ",\n  ".join(
-        f'avg({expr_by_ga.get(ga, NUM)}) FILTER (WHERE e.ga = \'{ga}\') AS "{alias}"'
+        f'avg(CASE WHEN {NUM} >= 0 THEN {expr_by_ga.get(ga, NUM)} END) FILTER (WHERE e.ga = \'{ga}\') AS "{alias}"'
         for ga, alias in series
     )
     gas = ",".join(f"'{ga}'" for ga, _ in series)
+    sparse = ",".join(f"'{ga}'" for ga, _ in series if ga == "35/1/9") or "NULL::text"
     return f"""
-WITH bounds AS (
+WITH bounds AS NOT MATERIALIZED (
   SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1
 ),
-src AS (
-  SELECT e.ts, e.ga, e.value
-  FROM events e
-  WHERE e.house_id = 'house' AND e.ga IN ({gas})
-  UNION ALL
-  SELECT cs.ts, replace(cs.ga, '-', '/') AS ga, cs.value
-  FROM current_state cs
-  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') IN ({gas})
+in_range AS (
+  SELECT e.ts, g.ga, e.value FROM bounds b CROSS JOIN unnest(ARRAY[{gas}]) g(ga)
+  CROSS JOIN LATERAL (
+    SELECT e.ts,e.value FROM events e
+    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts >= b.t0 AND e.ts <= b.t1
+  ) e
 ),
 last_before AS (
-  SELECT DISTINCT ON (s.ga)
-    b.t0 AS ts,
-    s.ga,
-    s.value
-  FROM src s
-  CROSS JOIN bounds b
-  WHERE s.ts < b.t0
-  ORDER BY s.ga, s.ts DESC
-),
-cs_hold AS (
-  SELECT b.t0 AS ts, replace(cs.ga, '-', '/') AS ga, cs.value
-  FROM current_state cs
-  CROSS JOIN bounds b
-  WHERE cs.house_id = 'house'
-    AND replace(cs.ga, '-', '/') IN ({gas})
-    AND NOT EXISTS (
-      SELECT 1 FROM last_before lb WHERE lb.ga = replace(cs.ga, '-', '/')
-    )
-),
-in_range AS (
-  SELECT s.ts, s.ga, s.value
-  FROM src s
-  CROSS JOIN bounds b
-  WHERE s.ts >= b.t0 AND s.ts <= b.t1
+  SELECT b.t0 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY[{sparse}]) g(ga)
+  CROSS JOIN LATERAL (
+    SELECT v.ts,v.value FROM (
+      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga
+       AND e.ts < b.t0 ORDER BY e.ts DESC LIMIT 1)
+      UNION ALL
+      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'
+       AND replace(cs.ga,'-','/')=g.ga AND cs.ts < b.t0 ORDER BY cs.ts DESC LIMIT 1)
+    ) v ORDER BY v.ts DESC LIMIT 1
+  ) z WHERE z.ts >= b.t0 - interval '24 hours'
+    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'
+      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t0
+      AND lower(offline.value #>> '{{}}') IN ('false','f','0'))
 ),
 last_at_end AS (
-  SELECT DISTINCT ON (s.ga)
-    b.t1 AS ts,
-    s.ga,
-    s.value
-  FROM src s
-  CROSS JOIN bounds b
-  WHERE s.ts <= b.t1
-  ORDER BY s.ga, s.ts DESC
+  SELECT b.t1 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY[{sparse}]) g(ga)
+  CROSS JOIN LATERAL (
+    SELECT v.ts,v.value FROM (
+      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga
+       AND e.ts <= b.t1 ORDER BY e.ts DESC LIMIT 1)
+      UNION ALL
+      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'
+       AND replace(cs.ga,'-','/')=g.ga AND cs.ts <= b.t1 ORDER BY cs.ts DESC LIMIT 1)
+    ) v ORDER BY v.ts DESC LIMIT 1
+  ) z WHERE z.ts >= b.t1 - interval '24 hours'
+    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'
+      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t1
+      AND lower(offline.value #>> '{{}}') IN ('false','f','0'))
 )
-SELECT
-  $__timeGroupAlias(e.ts, $__interval),
+SELECT $__timeGroupAlias(e.ts, $__interval),
   {avgs}
 FROM (
-  SELECT ts, ga, value FROM last_before
-  UNION ALL
-  SELECT ts, ga, value FROM cs_hold
-  UNION ALL
-  SELECT ts, ga, value FROM in_range
-  UNION ALL
-  SELECT ts, ga, value FROM last_at_end
-) e
-GROUP BY 1 ORDER BY 1
+  SELECT * FROM in_range UNION ALL SELECT * FROM last_before UNION ALL SELECT * FROM last_at_end
+) e GROUP BY 1 ORDER BY 1
 """.strip()
 
 
@@ -2776,7 +2729,7 @@ def ai_srv():
             0,
             y,
             4,
-            4,
+            3,
             _ai_srv_online_sql(),
             description=(
                 "ON только если за 3 минуты были измерения хоста "
@@ -2842,7 +2795,7 @@ def ai_srv():
     panels.append(
         stat(
             "Serial",
-            16,
+            4,
             y,
             4,
             4,
@@ -2873,7 +2826,7 @@ def ai_srv():
     panels.append(
         stat(
             "Защита",
-            20,
+            8,
             y,
             4,
             4,
@@ -2903,7 +2856,21 @@ def ai_srv():
             description="GA 35/1/6 protection_state. Без свежих измерений хоста — offline.",
         )
     )
-    y += 4
+    for panel in panels:
+        if panel.get("title") in ("Serial", "Защита"):
+            panel["gridPos"]["h"] = 3
+        elif panel.get("title") in ("Температура", "RPM", "PWM"):
+            panel["gridPos"].update({"x": {"Температура": 0, "RPM": 8, "PWM": 16}[panel["title"]], "y": y + 3, "w": 8, "h": 4})
+    panels.append(stat(
+        "Данные", 12, y, 12, 3, _ai_srv_online_sql(), decimals=0,
+        text_mode="value", graph_mode="none", reduce_fields="/^value$/",
+        mappings=[{"type": "value", "options": {
+            "1": {"text": "Актуальны", "color": "green", "index": 0},
+            "0": {"text": "Нет свежих измерений", "color": "orange", "index": 1},
+        }}],
+        description="Свежесть измерений хоста — до 3 минут. Учитывается состояние подключения.",
+    ))
+    y += 7
 
     used_stat = stat(
         "VRAM занято",
@@ -2912,10 +2879,10 @@ def ai_srv():
         6,
         4,
         _ai_srv_latest_num_sql("35/1/9"),
-        unit="suffix:GiB",
+        unit=f"suffix:GiB из {AI_VRAM_TOTAL_GIB:g} GiB",
         decimals=2,
         color_mode="background",
-        no_value="offline",
+        no_value="нет данных",
         description=f"GA 35/1/9 used. Всего на карте {AI_VRAM_TOTAL_GIB:g} GiB.",
     )
     panels.append(used_stat)
@@ -2956,41 +2923,25 @@ def ai_srv():
             expr_by_ga={"35/1/4": AI_PWM_PCT_EXPR},
         ),
         description=(
-            "−1 не скрываем: это дыра в данных. "
+            "−1 = нет данных: разрыв, не физическое измерение. "
             "Температура: <60 зелёный, 60–75 жёлтый, 75–80 оранжевый, >80 красный. "
             "Защита GPU 84 °C — без Telegram-алерта в этой волне."
         ),
-        span_nulls_ms=SPAN_NULLS_AI_SRV_MS,
+        span_nulls_ms=False,
     )
     ts_cool["fieldConfig"]["overrides"] = [
-        {
-            "matcher": {"id": "byName", "options": "Температура"},
-            "properties": [
-                {"id": "unit", "value": "celsius"},
-                {"id": "thresholds", "value": AI_TEMP_THRESHOLDS},
-                {"id": "color", "value": {"mode": "thresholds"}},
-                {"id": "custom.thresholdsStyle", "value": {"mode": "line+area"}},
-            ],
-        },
-        {
-            "matcher": {"id": "byName", "options": "RPM"},
-            "properties": [
-                {"id": "custom.axisPlacement", "value": "right"},
-                {"id": "thresholds", "value": AI_RPM_THRESHOLDS},
-                {"id": "color", "value": {"mode": "thresholds"}},
-                {"id": "custom.thresholdsStyle", "value": {"mode": "line+area"}},
-            ],
-        },
-        {
-            "matcher": {"id": "byName", "options": "PWM %"},
-            "properties": [
-                {"id": "unit", "value": "percent"},
-                {"id": "custom.axisPlacement", "value": "right"},
-                {"id": "thresholds", "value": AI_PWM_THRESHOLDS},
-                {"id": "color", "value": {"mode": "thresholds"}},
-                {"id": "custom.thresholdsStyle", "value": {"mode": "line+area"}},
-            ],
-        },
+        {"matcher": {"id": "byName", "options": name}, "properties": [
+            {"id": "unit", "value": unit},
+            {"id": "color", "value": {"mode": "fixed", "fixedColor": color}},
+            {"id": "custom.axisPlacement", "value": side},
+            {"id": "custom.axisLabel", "value": label},
+            {"id": "min", "value": 0},
+            {"id": "custom.axisSoftMax", "value": maximum},
+        ]} for name, unit, color, side, label, maximum in (
+            ("Температура", "celsius", "orange", "left", "Температура, °C", 100),
+            ("RPM", "rotrpm", "blue", "right", "Вентилятор, RPM", 4000),
+            ("PWM %", "percent", "purple", "right", "Команда PWM, %", 100),
+        )
     ]
     panels.append(ts_cool)
     y += 10
@@ -3009,11 +2960,11 @@ def ai_srv():
             ]
         ),
         description=(
-            "GA 35/1/8…10. −1 = просадка / offline. 0% GPU = idle. "
+            "GA 35/1/8…10. −1 = разрыв / offline. 0% GPU = idle. "
             "VRAM шлётся редко (skip-unchanged): держим последнее значение "
-            "на границах окна + spanNulls 24 ч, иначе серия пропадает."
+            "на границах окна не дольше 24 ч и без пересечения offline."
         ),
-        span_nulls_ms=SPAN_NULLS_AI_SRV_MS,
+        span_nulls_ms=False,
     )
     ts_gpu["fieldConfig"]["overrides"] = [
         {
@@ -3049,7 +3000,7 @@ def ai_srv():
             ]
         ),
         description="GA 35/1/11…13. −1 = просадка / offline.",
-        span_nulls_ms=SPAN_NULLS_AI_SRV_MS,
+        span_nulls_ms=False,
     )
     ts_host["fieldConfig"]["overrides"] = [
         {
@@ -3241,24 +3192,15 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
             {**text_stat, "description": "GA 35/1/19 timestamp_utc, Москва. none → —."},
         ),
     ]
-    widths = [5, 5, 4, 4, 6]
-    x = 0
-    for (title, sql, extra), w in zip(accident, widths):  # noqa: B905 — Py<3.10
-        kwargs = dict(extra)
-        desc = kwargs.pop("description", "last_shutdown из current_state.")
-        panels.append(
-            stat(
-                title,
-                x,
-                y,
-                w,
-                4,
-                sql,
-                description=desc,
-                **kwargs,
-            )
-        )
-        x += w
+    accident_sql = "SELECT " + ",\n".join(
+        f'(SELECT value FROM ({sql}) field) AS "{title}"' for title, sql, _ in accident
+    )
+    panels.append(table("Последняя авария", 0, y, 24, 4, accident_sql,
+        description="Одна запись: причина, event_id, статус, температура аварии и время МСК. Поля сохраняют значения current_state.",
+        field_config={"defaults": {"noValue": "—"}, "overrides": [{
+            "matcher": {"id": "byName", "options": "°C аварии"},
+            "properties": [{"id": "unit", "value": "celsius"}, {"id": "mappings", "value": AI_MISSING_NUM_MAPPINGS}],
+        }]}))
 
     return dashboard(
         "Cottage — AI-SRV",

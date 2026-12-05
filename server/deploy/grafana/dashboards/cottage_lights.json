@@ -127,8 +127,8 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 10,
-        "w": 24,
+        "h": 7,
+        "w": 12,
         "x": 0,
         "y": 3
       },
@@ -814,10 +814,10 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 10,
-        "w": 16,
-        "x": 0,
-        "y": 13
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 3
       },
       "targets": [
         {
@@ -1429,10 +1429,10 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 10,
-        "w": 8,
-        "x": 16,
-        "y": 13
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 10
       },
       "targets": [
         {
@@ -1683,7 +1683,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 14
       },
       "collapsed": false
     },
@@ -1699,14 +1699,14 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 15
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH last_before AS (\n  SELECT DISTINCT ON (e.ga)\n    $__timeFrom()::timestamptz AS ts,\n    e.ga,\n    e.value\n  FROM events e\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('1/2/6', '1/2/7', '1/2/4', '1/2/3', '1/2/2', '1/2/9', '1/2/8', '1/2/18', '1/2/19')\n    AND e.ts < $__timeFrom()::timestamptz\n  ORDER BY e.ga, e.ts DESC\n),\nin_range AS (\n  SELECT e.ts, e.ga, e.value\n  FROM events e\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('1/2/6', '1/2/7', '1/2/4', '1/2/3', '1/2/2', '1/2/9', '1/2/8', '1/2/18', '1/2/19')\n    AND $__timeFilter(e.ts)\n)\nSELECT\n  s.ts AS time,\n  CASE WHEN lower(s.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END AS value,\n  CASE s.ga WHEN '1/2/6' THEN 'Гостиная' WHEN '1/2/7' THEN 'Кухня' WHEN '1/2/4' THEN 'Спальня' WHEN '1/2/3' THEN 'Холл' WHEN '1/2/2' THEN 'Тамбур' WHEN '1/2/9' THEN 'Серверная' WHEN '1/2/8' THEN 'Ванная' WHEN '1/2/18' THEN 'Торшер' WHEN '1/2/19' THEN 'Подсветка кухня' END AS metric\nFROM (\n  SELECT ts, ga, value FROM last_before\n  UNION ALL\n  SELECT ts, ga, value FROM in_range\n) s\nORDER BY time, metric"
+          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT $__timeFrom()::timestamptz AS lo,\n         greatest($__timeFrom()::timestamptz, least(now(), $__timeTo()::timestamptz)) AS hi\n), requested AS (SELECT ga FROM (VALUES ('1/2/6', 'Гостиная'), ('1/2/7', 'Кухня'), ('1/2/4', 'Спальня'), ('1/2/3', 'Холл'), ('1/2/2', 'Тамбур'), ('1/2/9', 'Серверная'), ('1/2/8', 'Ванная'), ('1/2/18', 'Торшер'), ('1/2/19', 'Подсветка кухня')) rooms(ga, room) ), raw AS (\n  SELECT b.lo AS ts, g.ga, anchor.value, 0 AS source\n  FROM requested g CROSS JOIN bounds b\n  LEFT JOIN LATERAL (\n    SELECT e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts = (\n      SELECT e.ts FROM events e\n      WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts < b.lo\n      ORDER BY e.ts DESC LIMIT 1\n    )\n    OFFSET 0\n  ) anchor ON true\n  UNION ALL\n  SELECT e.ts, e.ga, e.value, 1 AS source FROM events e CROSS JOIN bounds b\n  WHERE e.house_id = 'house' AND e.ga IN (SELECT ga FROM requested)\n    AND e.ts >= b.lo AND e.ts < b.hi\n), decoded AS (\n  SELECT ts, ga, source, max(source) OVER (PARTITION BY ts, ga) AS latest_source, CASE\n    WHEN lower(value #>> '{}') IN ('true','t','1') THEN 1\n    WHEN lower(value #>> '{}') IN ('false','f','0') THEN 0\n  END AS state FROM raw\n), states AS (\n  SELECT ts, ga, CASE WHEN count(state) = count(*) AND min(state) = max(state)\n                     THEN min(state) END AS state\n  FROM decoded WHERE source = latest_source GROUP BY ts, ga\n), timeline AS (\n  SELECT ts, ga, state FROM states\n  UNION ALL\n  SELECT b.hi, g.ga, last.state FROM requested g CROSS JOIN bounds b\n  LEFT JOIN LATERAL (SELECT state FROM states s WHERE s.ga = g.ga\n                     ORDER BY ts DESC LIMIT 1) last ON true\n)\nSELECT ts AS time, coalesce(state, -1) AS value, CASE ga WHEN '1/2/6' THEN 'Гостиная' WHEN '1/2/7' THEN 'Кухня' WHEN '1/2/4' THEN 'Спальня' WHEN '1/2/3' THEN 'Холл' WHEN '1/2/2' THEN 'Тамбур' WHEN '1/2/9' THEN 'Серверная' WHEN '1/2/8' THEN 'Ванная' WHEN '1/2/18' THEN 'Торшер' WHEN '1/2/19' THEN 'Подсветка кухня' END AS metric\nFROM timeline ORDER BY time, metric"
         }
       ],
       "fieldConfig": {
@@ -1718,29 +1718,18 @@
             "spanNulls": true
           },
           "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#3A3A3A",
-                "value": null
-              },
-              {
-                "color": "#3A3A3A",
-                "value": 0
-              },
-              {
-                "color": "#F5C400",
-                "value": 1
-              }
-            ]
+            "mode": "fixed",
+            "fixedColor": "#8A8F98"
           },
           "mappings": [
             {
               "type": "value",
               "options": {
+                "-1": {
+                  "text": "Нет данных",
+                  "color": "#8A8F98",
+                  "index": 2
+                },
                 "0": {
                   "text": "выкл",
                   "color": "#3A3A3A",
@@ -1772,7 +1761,7 @@
         },
         "perPage": 20
       },
-      "description": "Строб: жёлтый = ВКЛ, тёмный = выкл. Ширина полосы = сколько горел. Наведите курсор — длительность интервала. Сырые events, без группировки по интервалу."
+      "description": "Строб: жёлтый = ВКЛ, тёмный = выкл. Ширина полосы = сколько горел. Наведите курсор — длительность интервала. Серый = нет достоверных показаний. События с одинаковым временем объединены; противоречивые показания отмечены серым."
     },
     {
       "id": 8,
@@ -1786,14 +1775,14 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 33
+        "y": 24
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH last_before AS (\n  SELECT DISTINCT ON (e.ga)\n    $__timeFrom()::timestamptz AS ts,\n    e.ga,\n    e.value\n  FROM events e\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('1/2/12', '1/2/13', '1/2/14', '1/2/15', '1/2/11', '1/2/16', '1/2/17', '1/2/20')\n    AND e.ts < $__timeFrom()::timestamptz\n  ORDER BY e.ga, e.ts DESC\n),\nin_range AS (\n  SELECT e.ts, e.ga, e.value\n  FROM events e\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('1/2/12', '1/2/13', '1/2/14', '1/2/15', '1/2/11', '1/2/16', '1/2/17', '1/2/20')\n    AND $__timeFilter(e.ts)\n)\nSELECT\n  s.ts AS time,\n  CASE WHEN lower(s.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END AS value,\n  CASE s.ga WHEN '1/2/12' THEN 'Настя' WHEN '1/2/13' THEN 'Тим' WHEN '1/2/14' THEN 'Кабинет' WHEN '1/2/15' THEN 'Холл 2эт' WHEN '1/2/11' THEN 'Гостевая' WHEN '1/2/16' THEN 'Ванна 2эт' WHEN '1/2/17' THEN 'Чердак' WHEN '1/2/20' THEN 'Тайфайтер' END AS metric\nFROM (\n  SELECT ts, ga, value FROM last_before\n  UNION ALL\n  SELECT ts, ga, value FROM in_range\n) s\nORDER BY time, metric"
+          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT $__timeFrom()::timestamptz AS lo,\n         greatest($__timeFrom()::timestamptz, least(now(), $__timeTo()::timestamptz)) AS hi\n), requested AS (SELECT ga FROM (VALUES ('1/2/12', 'Настя'), ('1/2/13', 'Тим'), ('1/2/14', 'Кабинет'), ('1/2/15', 'Холл 2эт'), ('1/2/11', 'Гостевая'), ('1/2/16', 'Ванна 2эт'), ('1/2/17', 'Чердак'), ('1/2/20', 'Тайфайтер')) rooms(ga, room) ), raw AS (\n  SELECT b.lo AS ts, g.ga, anchor.value, 0 AS source\n  FROM requested g CROSS JOIN bounds b\n  LEFT JOIN LATERAL (\n    SELECT e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts = (\n      SELECT e.ts FROM events e\n      WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts < b.lo\n      ORDER BY e.ts DESC LIMIT 1\n    )\n    OFFSET 0\n  ) anchor ON true\n  UNION ALL\n  SELECT e.ts, e.ga, e.value, 1 AS source FROM events e CROSS JOIN bounds b\n  WHERE e.house_id = 'house' AND e.ga IN (SELECT ga FROM requested)\n    AND e.ts >= b.lo AND e.ts < b.hi\n), decoded AS (\n  SELECT ts, ga, source, max(source) OVER (PARTITION BY ts, ga) AS latest_source, CASE\n    WHEN lower(value #>> '{}') IN ('true','t','1') THEN 1\n    WHEN lower(value #>> '{}') IN ('false','f','0') THEN 0\n  END AS state FROM raw\n), states AS (\n  SELECT ts, ga, CASE WHEN count(state) = count(*) AND min(state) = max(state)\n                     THEN min(state) END AS state\n  FROM decoded WHERE source = latest_source GROUP BY ts, ga\n), timeline AS (\n  SELECT ts, ga, state FROM states\n  UNION ALL\n  SELECT b.hi, g.ga, last.state FROM requested g CROSS JOIN bounds b\n  LEFT JOIN LATERAL (SELECT state FROM states s WHERE s.ga = g.ga\n                     ORDER BY ts DESC LIMIT 1) last ON true\n)\nSELECT ts AS time, coalesce(state, -1) AS value, CASE ga WHEN '1/2/12' THEN 'Настя' WHEN '1/2/13' THEN 'Тим' WHEN '1/2/14' THEN 'Кабинет' WHEN '1/2/15' THEN 'Холл 2эт' WHEN '1/2/11' THEN 'Гостевая' WHEN '1/2/16' THEN 'Ванна 2эт' WHEN '1/2/17' THEN 'Чердак' WHEN '1/2/20' THEN 'Тайфайтер' END AS metric\nFROM timeline ORDER BY time, metric"
         }
       ],
       "fieldConfig": {
@@ -1805,29 +1794,18 @@
             "spanNulls": true
           },
           "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#3A3A3A",
-                "value": null
-              },
-              {
-                "color": "#3A3A3A",
-                "value": 0
-              },
-              {
-                "color": "#F5C400",
-                "value": 1
-              }
-            ]
+            "mode": "fixed",
+            "fixedColor": "#8A8F98"
           },
           "mappings": [
             {
               "type": "value",
               "options": {
+                "-1": {
+                  "text": "Нет данных",
+                  "color": "#8A8F98",
+                  "index": 2
+                },
                 "0": {
                   "text": "выкл",
                   "color": "#3A3A3A",
@@ -1859,7 +1837,7 @@
         },
         "perPage": 20
       },
-      "description": "Строб: жёлтый = ВКЛ, тёмный = выкл. Ширина полосы = сколько горел. Наведите курсор — длительность интервала. Сырые events, без группировки по интервалу."
+      "description": "Строб: жёлтый = ВКЛ, тёмный = выкл. Ширина полосы = сколько горел. Наведите курсор — длительность интервала. Серый = нет достоверных показаний. События с одинаковым временем объединены; противоречивые показания отмечены серым."
     },
     {
       "id": 9,
@@ -1873,14 +1851,14 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 33
+        "y": 24
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH last_before AS (\n  SELECT DISTINCT ON (e.ga)\n    $__timeFrom()::timestamptz AS ts,\n    e.ga,\n    e.value\n  FROM events e\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('1/2/1', '1/2/5', '1/2/10')\n    AND e.ts < $__timeFrom()::timestamptz\n  ORDER BY e.ga, e.ts DESC\n),\nin_range AS (\n  SELECT e.ts, e.ga, e.value\n  FROM events e\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('1/2/1', '1/2/5', '1/2/10')\n    AND $__timeFilter(e.ts)\n)\nSELECT\n  s.ts AS time,\n  CASE WHEN lower(s.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END AS value,\n  CASE s.ga WHEN '1/2/1' THEN 'Крыльцо' WHEN '1/2/5' THEN 'Терраса' WHEN '1/2/10' THEN 'Балкон' END AS metric\nFROM (\n  SELECT ts, ga, value FROM last_before\n  UNION ALL\n  SELECT ts, ga, value FROM in_range\n) s\nORDER BY time, metric"
+          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT $__timeFrom()::timestamptz AS lo,\n         greatest($__timeFrom()::timestamptz, least(now(), $__timeTo()::timestamptz)) AS hi\n), requested AS (SELECT ga FROM (VALUES ('1/2/1', 'Крыльцо'), ('1/2/5', 'Терраса'), ('1/2/10', 'Балкон')) rooms(ga, room) ), raw AS (\n  SELECT b.lo AS ts, g.ga, anchor.value, 0 AS source\n  FROM requested g CROSS JOIN bounds b\n  LEFT JOIN LATERAL (\n    SELECT e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts = (\n      SELECT e.ts FROM events e\n      WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts < b.lo\n      ORDER BY e.ts DESC LIMIT 1\n    )\n    OFFSET 0\n  ) anchor ON true\n  UNION ALL\n  SELECT e.ts, e.ga, e.value, 1 AS source FROM events e CROSS JOIN bounds b\n  WHERE e.house_id = 'house' AND e.ga IN (SELECT ga FROM requested)\n    AND e.ts >= b.lo AND e.ts < b.hi\n), decoded AS (\n  SELECT ts, ga, source, max(source) OVER (PARTITION BY ts, ga) AS latest_source, CASE\n    WHEN lower(value #>> '{}') IN ('true','t','1') THEN 1\n    WHEN lower(value #>> '{}') IN ('false','f','0') THEN 0\n  END AS state FROM raw\n), states AS (\n  SELECT ts, ga, CASE WHEN count(state) = count(*) AND min(state) = max(state)\n                     THEN min(state) END AS state\n  FROM decoded WHERE source = latest_source GROUP BY ts, ga\n), timeline AS (\n  SELECT ts, ga, state FROM states\n  UNION ALL\n  SELECT b.hi, g.ga, last.state FROM requested g CROSS JOIN bounds b\n  LEFT JOIN LATERAL (SELECT state FROM states s WHERE s.ga = g.ga\n                     ORDER BY ts DESC LIMIT 1) last ON true\n)\nSELECT ts AS time, coalesce(state, -1) AS value, CASE ga WHEN '1/2/1' THEN 'Крыльцо' WHEN '1/2/5' THEN 'Терраса' WHEN '1/2/10' THEN 'Балкон' END AS metric\nFROM timeline ORDER BY time, metric"
         }
       ],
       "fieldConfig": {
@@ -1892,29 +1870,18 @@
             "spanNulls": true
           },
           "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#3A3A3A",
-                "value": null
-              },
-              {
-                "color": "#3A3A3A",
-                "value": 0
-              },
-              {
-                "color": "#F5C400",
-                "value": 1
-              }
-            ]
+            "mode": "fixed",
+            "fixedColor": "#8A8F98"
           },
           "mappings": [
             {
               "type": "value",
               "options": {
+                "-1": {
+                  "text": "Нет данных",
+                  "color": "#8A8F98",
+                  "index": 2
+                },
                 "0": {
                   "text": "выкл",
                   "color": "#3A3A3A",
@@ -1946,7 +1913,7 @@
         },
         "perPage": 20
       },
-      "description": "Строб: жёлтый = ВКЛ, тёмный = выкл. Ширина полосы = сколько горел. Наведите курсор — длительность интервала. Сырые events, без группировки по интервалу."
+      "description": "Строб: жёлтый = ВКЛ, тёмный = выкл. Ширина полосы = сколько горел. Наведите курсор — длительность интервала. Серый = нет достоверных показаний. События с одинаковым временем объединены; противоречивые показания отмечены серым."
     },
     {
       "id": 10,
@@ -1956,14 +1923,14 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 42
+        "y": 33
       },
       "collapsed": false
     },
     {
       "id": 11,
       "type": "table",
-      "title": "Часы горения по комнатам",
+      "title": "Время горения по комнатам",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
@@ -1972,72 +1939,68 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 43
+        "y": 34
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "WITH seeded AS (\n  SELECT $__timeFrom()::timestamptz AS ts, e.ga, e.value\n  FROM (\n    SELECT DISTINCT ON (ga) ga, value\n    FROM events\n    WHERE house_id = 'house' AND ga IN ('1/2/6', '1/2/7', '1/2/4', '1/2/3', '1/2/2', '1/2/9', '1/2/8', '1/2/18', '1/2/19', '1/2/12', '1/2/13', '1/2/14', '1/2/15', '1/2/11', '1/2/16', '1/2/17', '1/2/20', '1/2/1', '1/2/5', '1/2/10')\n      AND ts < $__timeFrom()::timestamptz\n    ORDER BY ga, ts DESC\n  ) e\n  UNION ALL\n  SELECT e.ts, e.ga, e.value\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga IN ('1/2/6', '1/2/7', '1/2/4', '1/2/3', '1/2/2', '1/2/9', '1/2/8', '1/2/18', '1/2/19', '1/2/12', '1/2/13', '1/2/14', '1/2/15', '1/2/11', '1/2/16', '1/2/17', '1/2/20', '1/2/1', '1/2/5', '1/2/10') AND $__timeFilter(e.ts)\n),\nd AS (\n  SELECT s.ga, s.ts,\n         CASE WHEN lower(s.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END AS on,\n         lead(s.ts) OVER (PARTITION BY s.ga ORDER BY s.ts) AS next_ts\n  FROM seeded s\n)\nSELECT\n  CASE d.ga WHEN '1/2/6' THEN 'Гостиная' WHEN '1/2/7' THEN 'Кухня' WHEN '1/2/4' THEN 'Спальня' WHEN '1/2/3' THEN 'Холл' WHEN '1/2/2' THEN 'Тамбур' WHEN '1/2/9' THEN 'Серверная' WHEN '1/2/8' THEN 'Ванная' WHEN '1/2/18' THEN 'Торшер' WHEN '1/2/19' THEN 'Подсветка кухня' WHEN '1/2/12' THEN 'Настя' WHEN '1/2/13' THEN 'Тим' WHEN '1/2/14' THEN 'Кабинет' WHEN '1/2/15' THEN 'Холл 2эт' WHEN '1/2/11' THEN 'Гостевая' WHEN '1/2/16' THEN 'Ванна 2эт' WHEN '1/2/17' THEN 'Чердак' WHEN '1/2/20' THEN 'Тайфайтер' WHEN '1/2/1' THEN 'Крыльцо' WHEN '1/2/5' THEN 'Терраса' WHEN '1/2/10' THEN 'Балкон' END AS room,\n  round((sum(EXTRACT(EPOCH FROM (coalesce(d.next_ts, least(now(), $__timeTo()::timestamptz)) - d.ts)))\n         FILTER (WHERE d.on = 1))::numeric / 3600.0, 2) AS hours\nFROM d\nGROUP BY d.ga\nHAVING sum(EXTRACT(EPOCH FROM (coalesce(d.next_ts, least(now(), $__timeTo()::timestamptz)) - d.ts)))\n       FILTER (WHERE d.on = 1) > 0\nORDER BY hours DESC"
+          "rawSql": "SELECT room, CASE WHEN seconds IS NOT NULL THEN floor(seconds/3600)::text || ' ч ' || floor(mod(seconds,3600)/60)::text || ' мин' END AS seconds,\nCASE WHEN known_on_seconds IS NOT NULL THEN floor(known_on_seconds/3600)::text || ' ч ' || floor(mod(known_on_seconds,3600)/60)::text || ' мин' END AS known_on_seconds,\nCASE WHEN unknown_seconds IS NOT NULL THEN floor(unknown_seconds/3600)::text || ' ч ' || floor(mod(unknown_seconds,3600)/60)::text || ' мин' END AS unknown_seconds FROM (WITH bounds AS NOT MATERIALIZED (\n  SELECT $__timeFrom()::timestamptz AS lo,\n         greatest($__timeFrom()::timestamptz, least(now(), $__timeTo()::timestamptz)) AS hi\n), requested AS (SELECT ga FROM (VALUES ('1/2/6', 'Гостиная'), ('1/2/7', 'Кухня'), ('1/2/4', 'Спальня'), ('1/2/3', 'Холл'), ('1/2/2', 'Тамбур'), ('1/2/9', 'Серверная'), ('1/2/8', 'Ванная'), ('1/2/18', 'Торшер'), ('1/2/19', 'Подсветка кухня'), ('1/2/12', 'Настя'), ('1/2/13', 'Тим'), ('1/2/14', 'Кабинет'), ('1/2/15', 'Холл 2эт'), ('1/2/11', 'Гостевая'), ('1/2/16', 'Ванна 2эт'), ('1/2/17', 'Чердак'), ('1/2/20', 'Тайфайтер'), ('1/2/1', 'Крыльцо'), ('1/2/5', 'Терраса'), ('1/2/10', 'Балкон')) rooms(ga, room) ), raw AS (\n  SELECT b.lo AS ts, g.ga, anchor.value, 0 AS source\n  FROM requested g CROSS JOIN bounds b\n  LEFT JOIN LATERAL (\n    SELECT e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts = (\n      SELECT e.ts FROM events e\n      WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts < b.lo\n      ORDER BY e.ts DESC LIMIT 1\n    )\n    OFFSET 0\n  ) anchor ON true\n  UNION ALL\n  SELECT e.ts, e.ga, e.value, 1 AS source FROM events e CROSS JOIN bounds b\n  WHERE e.house_id = 'house' AND e.ga IN (SELECT ga FROM requested)\n    AND e.ts >= b.lo AND e.ts < b.hi\n), decoded AS (\n  SELECT ts, ga, source, max(source) OVER (PARTITION BY ts, ga) AS latest_source, CASE\n    WHEN lower(value #>> '{}') IN ('true','t','1') THEN 1\n    WHEN lower(value #>> '{}') IN ('false','f','0') THEN 0\n  END AS state FROM raw\n), states AS (\n  SELECT ts, ga, CASE WHEN count(state) = count(*) AND min(state) = max(state)\n                     THEN min(state) END AS state\n  FROM decoded WHERE source = latest_source GROUP BY ts, ga\n), durations AS (\n  SELECT ga, state, extract(epoch FROM (\n    lead(ts, 1, (SELECT hi FROM bounds)) OVER (PARTITION BY ga ORDER BY ts) - ts\n  )) AS seconds FROM states\n)\nSELECT CASE ga WHEN '1/2/6' THEN 'Гостиная' WHEN '1/2/7' THEN 'Кухня' WHEN '1/2/4' THEN 'Спальня' WHEN '1/2/3' THEN 'Холл' WHEN '1/2/2' THEN 'Тамбур' WHEN '1/2/9' THEN 'Серверная' WHEN '1/2/8' THEN 'Ванная' WHEN '1/2/18' THEN 'Торшер' WHEN '1/2/19' THEN 'Подсветка кухня' WHEN '1/2/12' THEN 'Настя' WHEN '1/2/13' THEN 'Тим' WHEN '1/2/14' THEN 'Кабинет' WHEN '1/2/15' THEN 'Холл 2эт' WHEN '1/2/11' THEN 'Гостевая' WHEN '1/2/16' THEN 'Ванна 2эт' WHEN '1/2/17' THEN 'Чердак' WHEN '1/2/20' THEN 'Тайфайтер' WHEN '1/2/1' THEN 'Крыльцо' WHEN '1/2/5' THEN 'Терраса' WHEN '1/2/10' THEN 'Балкон' END AS room,\n       CASE WHEN coalesce(sum(seconds) FILTER (WHERE state IS NULL), 0) = 0\n            AND (SELECT hi > lo FROM bounds)\n            THEN coalesce(sum(seconds) FILTER (WHERE state = 1), 0) END AS seconds,\n       CASE WHEN coalesce(sum(seconds) FILTER (WHERE state IS NOT NULL), 0) > 0\n            THEN coalesce(sum(seconds) FILTER (WHERE state = 1), 0) END AS known_on_seconds,\n       coalesce(sum(seconds) FILTER (WHERE state IS NULL), 0) AS unknown_seconds\nFROM durations GROUP BY ga ORDER BY seconds DESC NULLS LAST, room) totals ORDER BY totals.seconds DESC NULLS LAST, room"
         }
       ],
-      "description": "Суммарное время в состоянии ON за выбранный период. Считается по событиям 1/2/*, состояние на начало периода учитывается. Шкала: зелёный до 2 ч, жёлтый до 4, оранжевый до 6, красный больше.",
+      "description": "Суммарное время в состоянии ON за выбранный период. Считается по событиям 1/2/*, состояние на начало периода учитывается. Время показано в часах и минутах; пустой итог означает неполную историю. Подтверждённое время включения учитывает только участки с показаниями; «Без показаний» показывает длительность пробелов истории.",
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "decimals": 0,
+          "noValue": "Нет полной истории"
+        },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "hours"
+              "options": "room"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "h"
-              },
+                "id": "displayName",
+                "value": "Комната"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "seconds"
+            },
+            "properties": [
               {
-                "id": "decimals",
-                "value": 1
-              },
+                "id": "displayName",
+                "value": "Горело за период"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "known_on_seconds"
+            },
+            "properties": [
               {
-                "id": "min",
-                "value": 0
-              },
+                "id": "displayName",
+                "value": "Подтверждено включение"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unknown_seconds"
+            },
+            "properties": [
               {
-                "id": "max",
-                "value": 8
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "gauge",
-                  "mode": "gradient"
-                }
-              },
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "semi-dark-green",
-                      "value": null
-                    },
-                    {
-                      "color": "semi-dark-yellow",
-                      "value": 2
-                    },
-                    {
-                      "color": "orange",
-                      "value": 4
-                    },
-                    {
-                      "color": "semi-dark-red",
-                      "value": 6
-                    }
-                  ]
-                }
+                "id": "displayName",
+                "value": "Без показаний"
               }
             ]
           }

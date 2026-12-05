@@ -320,3 +320,60 @@ def test_technical_panels_visible_on_open():
     phase = by_title["Мощность по фазам (P L1/L2/L3)"]
     controls = next(p for p in panels if p["type"] == "text")
     assert f"/grafana/d/cottage-energy/?${{__url_time_range}}&viewPanel={phase['id']}" in controls["options"]["content"]
+
+
+def test_summary_quality_is_visible_next_to_values():
+    generator = load_generator()
+    panels = {p['title']: p for p in generator.energy()['panels']}
+    summary = panels['Расход за месяц']
+    sql = summary['targets'][0]['rawSql']
+    assert "'Тариф не задан'" in sql
+    assert "'Ориентировочно · ' || status" in sql
+    for title, field in [('Расход за месяц', 'consumption_quality'),
+                         ('Стоимость за месяц', 'cost_quality'),
+                         ('До порога', 'threshold_quality'), ('Ставка', 'rate_quality')]:
+        panel = panels[title]
+        assert field in panel['options']['reduceOptions']['fields']
+        assert panel['options']['reduceOptions'].get('values', False) is False
+        assert any(p['id'] == 'unit' and p['value'] == 'string'
+                   for override in panel['fieldConfig']['overrides'] for p in override['properties'])
+
+
+def test_daily_comparison_shows_actual_approximate_boundaries():
+    command = os.getenv('GRAFANA_TEST_PSQL')
+    if not command:
+        pytest.skip('Set GRAFANA_TEST_PSQL to run the PostgreSQL fixture')
+    generator = load_generator()
+    query = generator.energy_current_day_sql().replace('now()', "'2026-11-11 12:00+03'::timestamptz")
+    fixture = """
+WITH events AS (
+ SELECT ts::timestamptz, 'house' AS house_id, '32/1/59' AS ga,
+        to_jsonb(kwh) AS value, 'knx.groupwrite' AS type
+ FROM (VALUES ('2026-11-10 23:58+03', 100), ('2026-11-11 11:52+03', 112),
+              ('2026-11-09 23:55+03', 80), ('2026-11-10 11:45+03', 91)) r(ts,kwh)
+)
+"""
+    result = subprocess.run([*shlex.split(command), '-qXAt', '-v', 'ON_ERROR_STOP=1'],
+                            input=fixture + f'SELECT today_kwh, yesterday_kwh, quality FROM ({query}) d;',
+                            text=True, capture_output=True, check=True)
+    assert result.stdout.strip() == '12|11|Вчера: ≈ слабые границы'
+    comparison = generator.energy_hour_sql(today_comparison=True)
+    assert 'WHERE slot < extract(hour FROM c.local_now)' not in comparison
+    assert 'CASE WHEN slot < extract(hour FROM c.local_now) THEN today.kwh END' in comparison
+    assert 'Сегодня · ≈ средняя мощность LM' in comparison
+    assert 'Вчера · счётчик/регистр' in comparison
+
+
+def test_historical_tariff_warning_preserves_other_quality():
+    panels = {p['title']: p for p in load_generator().energy()['panels']}
+    daily = panels['Расход и стоимость по дням']['targets'][0]['rawSql']
+    monthly = panels['Расход и стоимость по месяцам']['targets'][0]['rawSql']
+    assert "d.day_kwh IS NOT NULL AND d.day_rub IS NULL" in daily
+    assert "month_kwh IS NOT NULL AND month_rub IS NULL" in monthly
+    assert "concat_ws('; ', CASE d.day_source" in daily
+    assert "concat_ws('; ', status," in monthly
+    assert "'Тариф не задан'" in daily and "'Тариф не задан'" in monthly
+    assert panels['Стоимость за месяц']['fieldConfig']['defaults']['noValue'] == 'Нет данных'
+    assert panels['Ставка']['fieldConfig']['defaults']['noValue'] == 'Тариф не задан'
+    table = panels['Месяцы · расход и оценка']
+    assert 'Показания' in table['transformations'][0]['options']['include']['names']

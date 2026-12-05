@@ -18,7 +18,7 @@ Provisioned dashboards for house telemetry from PostgreSQL/TimescaleDB
 На сервере править JSON **нельзя** — источник = git → `./deploy.sh`.
 Секреты (`grafana-db.password`, `grafana-mcp.token`, telegram.env) только на elion, не в git.
 
-Timeseries: `spanNulls` = **1 ч** по умолчанию; на **AI-SRV** истории — **24 ч** (VRAM почти не шлётся, пока не изменится). Разрыв при более длинной тишине или между сырыми точками &gt; 2 суток. Реле/свет — state-timeline.
+Для реле и света используется state-timeline. В истории розетки AI-SRV учитываются события измерений; время снимка контроллера не обновляет дату измерения.
 
 ## Dashboards (folder **Cottage**)
 
@@ -26,11 +26,11 @@ Timeseries: `spanNulls` = **1 ч** по умолчанию; на **AI-SRV** ис
 |-----|-------|----------|
 | `cottage-overview` | Overview | Мощность, сегодня и вчера к тому же времени, расход и оценка за месяц, показание для передачи, свет и климат |
 | `cottage-energy` | Electricity | Порог текущего диапазона, расход и оценка по дням и месяцам, почасовое сравнение, диагностика сети |
-| `cottage-climate` | Climate | Air temp & humidity timeseries; weather now; floor vs setpoint; relay history |
-| `cottage-lights` | Lights | Colored ON/OFF tiles + 0/1 history by floor |
-| `cottage-batteries` | Batteries | Zigbee battery % table |
-| `cottage-lm-load` | LM Load | loadavg 1/5/15 мин (GA `34/1/6..8`); суточная статистика |
-| `cottage-ai-srv` | AI-SRV | GPU-хост: online, °C, RPM, PWM, serial, защита; GPU/CPU/RAM/диск; последняя авария (`35/1/1`–`19`) |
+| `cottage-climate` | Climate | Воздух, влажность, отдельная шкала улицы, цель воздуха и состояние реле по адресам контроллера |
+| `cottage-lights` | Lights | Состояние и история по этажам, время горения и пробелы наблюдения |
+| `cottage-batteries` | Batteries | Заряд, время последнего события KNX, история выбранного устройства |
+| `cottage-lm-load` | LM Load | loadavg 1/5/15 мин (GA `34/1/6..8`); 14 календарных дат по МСК, включая сегодня |
+| `cottage-ai-srv` | AI-SRV | GPU-хост: online, °C, RPM, PWM, serial, защита; GPU/CPU/RAM/диск; последняя авария и измерения розетки (`35/1/20`–`23`) |
 
 URLs (behind nginx):
 
@@ -54,7 +54,7 @@ Kept the curated / high-signal set; dropped raw meter internals and unused stubs
 - **Lights:** status GAs `1/2/*` (instant + history)
 
 - **LM / monitoring:** loadavg `34/1/6` (1м), `34/1/7` (5м), `34/1/8` (15м) — дашборд `cottage-lm-load`, алерт load15 > 2.0
-- **AI-SRV:** GPU-хост `35/1/1`–`35/1/19` — дашборд `cottage-ai-srv` (цвета °C/RPM/PWM; −1 на графиках не прячем; защита GPU 84 °C)
+- **AI-SRV:** GPU-хост `35/1/1`–`35/1/19` — дашборд `cottage-ai-srv` (разные цвета и шкалы °C/RPM/PWM; −1 — разрыв, не участвует в среднем; online — свежие валидные events ≤3 мин с учётом availability; VRAM — занято из 64 GiB, hold только VRAM ≤24 ч без пересечения offline; авария одной записью; защита GPU 84 °C)
 
 ## Расход и стоимость
 

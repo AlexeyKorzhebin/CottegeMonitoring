@@ -72,20 +72,16 @@ def test_ai_srv_text_stats_avoid_grafana_nodata() -> None:
     dash = mod.ai_srv()
     serial = next(p for p in dash["panels"] if p.get("title") == "Serial")
     protection = next(p for p in dash["panels"] if p.get("title") == "Защита")
-    reason = next(p for p in dash["panels"] if p.get("title") == "Причина")
-    when = next(p for p in dash["panels"] if p.get("title") == "Время")
-    crash_temp = next(p for p in dash["panels"] if p.get("title") == "°C аварии")
-    for panel in (serial, protection, reason, when):
+    for panel in (serial, protection):
         sql = panel["targets"][0]["rawSql"]
         assert "AS time" not in sql
         assert panel["options"]["reduceOptions"]["fields"] == "/^value$/"
-        assert panel["fieldConfig"]["defaults"]["noValue"]
-    assert "нет данных" in serial["targets"][0]["rawSql"]
-    assert "offline" in serial["targets"][0]["rawSql"]
-    assert "interval '3 minutes'" in serial["targets"][0]["rawSql"]
-    assert "нет" in reason["targets"][0]["rawSql"]
-    assert "Europe/Moscow" in when["targets"][0]["rawSql"]
-    assert crash_temp["fieldConfig"]["defaults"]["mappings"] == mod.AI_MISSING_NUM_MAPPINGS
+    accident = next(p for p in dash["panels"] if p.get("title") == "Последняя авария")
+    sql = accident["targets"][0]["rawSql"]
+    assert "Europe/Moscow" in sql
+    for ga in range(15,20):
+        assert f"35/1/{ga}" in sql
+    assert accident["type"] == "table"
 
 
 def test_ai_srv_vram_free_stat() -> None:
@@ -110,7 +106,7 @@ def test_ai_srv_history_holds_sparse_series_across_range() -> None:
     assert "last_before" in sql
     assert "last_at_end" in sql
     assert "35/1/9" in sql
-    assert gpu["fieldConfig"]["defaults"]["custom"]["spanNulls"] == mod.SPAN_NULLS_AI_SRV_MS
+    assert gpu["fieldConfig"]["defaults"]["custom"]["spanNulls"] is False
 
 
 def test_ai_srv_online_follows_fresh_measurements() -> None:
@@ -121,7 +117,7 @@ def test_ai_srv_online_follows_fresh_measurements() -> None:
     assert "interval '3 minutes'" in sql
     for ga in ("35/1/2", "35/1/3", "35/1/4", "35/1/8", "35/1/10"):
         assert ga in sql
-    assert "'35/1/1'" not in sql
+    assert "'35/1/1'" in sql  # explicit availability false vetoes fresh measurements
 
 
 def test_ai_srv_temp_thresholds() -> None:
@@ -176,3 +172,39 @@ def test_outlet_daily_uses_selector_and_reports_partial_coverage() -> None:
     assert "interval '2 hours'" in sql
     assert "prev_ts AT TIME ZONE 'Europe/Moscow') = day" in sql
     assert '"Покрытие, ч"' in sql
+
+
+def test_host_history_is_bounded_and_snapshot_never_seeds_past():
+    mod = _load_generate_dashboards()
+    sql = mod._ai_events_ts_sql([("35/1/9", "VRAM"), ("35/1/8", "GPU")])
+    assert "DISTINCT ON" not in sql and "cs_hold" not in sql
+    assert "e.ga = g.ga AND e.ts >= b.t0 AND e.ts <= b.t1" in sql
+    assert "cs.ts < b.t0" in sql and "cs.ts <= b.t1" in sql
+    assert "unnest(ARRAY['35/1/9'])" in sql
+    assert "interval '24 hours'" in sql
+
+
+def test_online_checks_latest_real_value_and_explicit_availability():
+    mod = _load_generate_dashboards()
+    sql = mod._ai_srv_online_sql()
+    assert "ORDER BY e.ts DESC LIMIT 1" in sql
+    assert "(m.value #>> '{}')::double precision >= 0" in sql
+    assert "'35/1/1'" in sql and "('false','f','0')" in sql
+    assert "e.ts <= now()" in sql
+
+
+def test_cooling_series_have_distinct_colours_units_and_scales():
+    mod = _load_generate_dashboards()
+    panel = next(p for p in mod.ai_srv()["panels"] if p.get("title") == "Температура / RPM / PWM")
+    props = [{p["id"]: p["value"] for p in o["properties"]} for o in panel["fieldConfig"]["overrides"]]
+    assert {p["unit"] for p in props} == {"celsius", "rotrpm", "percent"}
+    assert len({p["color"]["fixedColor"] for p in props}) == 3
+    assert all("custom.axisLabel" in p for p in props)
+
+
+def test_host_sentinel_is_null_and_sparse_hold_stops_at_offline():
+    mod = _load_generate_dashboards()
+    sql = mod._ai_events_ts_sql([("35/1/9", "VRAM")])
+    assert "avg(CASE WHEN" in sql and ">= 0 THEN" in sql
+    assert "offline.ts > z.ts AND offline.ts <= b.t0" in sql
+    assert "offline.ts > z.ts AND offline.ts <= b.t1" in sql

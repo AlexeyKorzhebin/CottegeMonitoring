@@ -7,7 +7,7 @@
     "load",
     "logicmachine"
   ],
-  "timezone": "browser",
+  "timezone": "Europe/Moscow",
   "schemaVersion": 39,
   "version": 1,
   "editable": true,
@@ -120,143 +120,17 @@
       "collapsed": false
     },
     {
-      "id": 3,
-      "type": "stat",
-      "title": "load1",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 0,
-        "y": 3
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT e.ts AS time, (e.value #>> '{}')::double precision AS value\nFROM events e\nWHERE e.house_id = 'house' AND e.ga = '34/1/6'\nORDER BY e.ts DESC\nLIMIT 1"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "semi-dark-green",
-                "value": null
-              },
-              {
-                "color": "semi-dark-yellow",
-                "value": 1.0
-              },
-              {
-                "color": "orange",
-                "value": 1.5
-              },
-              {
-                "color": "semi-dark-red",
-                "value": 2.0
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value"
-      },
-      "description": "Средняя загрузка за 1 мин (GA 34/1/6)."
-    },
-    {
-      "id": 4,
-      "type": "stat",
-      "title": "load5",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 4,
-        "y": 3
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT e.ts AS time, (e.value #>> '{}')::double precision AS value\nFROM events e\nWHERE e.house_id = 'house' AND e.ga = '34/1/7'\nORDER BY e.ts DESC\nLIMIT 1"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "semi-dark-green",
-                "value": null
-              },
-              {
-                "color": "semi-dark-yellow",
-                "value": 1.0
-              },
-              {
-                "color": "orange",
-                "value": 1.5
-              },
-              {
-                "color": "semi-dark-red",
-                "value": 2.0
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value"
-      },
-      "description": "Средняя загрузка за 5 мин (GA 34/1/7)."
-    },
-    {
       "id": 5,
       "type": "stat",
-      "title": "load15",
+      "title": "load15 · порог 2,0",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 8,
+        "h": 6,
+        "w": 5,
+        "x": 0,
         "y": 3
       },
       "targets": [
@@ -264,7 +138,7 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT e.ts AS time, (e.value #>> '{}')::double precision AS value\nFROM events e\nWHERE e.house_id = 'house' AND e.ga = '34/1/8'\nORDER BY e.ts DESC\nLIMIT 1"
+          "rawSql": "SELECT (\n  SELECT (e.value #>> '{}')::double precision FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '34/1/8'\n    AND e.ts BETWEEN now() - interval '15 minutes' AND now()\n  ORDER BY e.ts DESC LIMIT 1\n) AS value"
         }
       ],
       "fieldConfig": {
@@ -273,6 +147,19 @@
           "color": {
             "mode": "thresholds"
           },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет свежих измерений",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "noValue": "Нет свежих измерений",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -302,47 +189,11 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       },
-      "description": "Средняя загрузка за 15 мин (GA 34/1/8). Алерт при >2.0."
-    },
-    {
-      "id": 6,
-      "type": "table",
-      "title": "Порог алерта",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 12,
-        "x": 12,
-        "y": 3
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT\n  'load15 > 2.0 for 10m' AS rule,\n  'warning' AS severity,\n  'Telegram · team=cottage' AS notify"
-        }
-      ],
-      "description": "Grafana alert: cottage-lm-load15-high → cottage-telegram."
-    },
-    {
-      "id": 7,
-      "type": "row",
-      "title": "История",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 7
-      },
-      "collapsed": false
+      "description": "Последнее измерение за 15 минут. Предупреждение в Telegram при load15 > 2,0 в течение 10 минут."
     },
     {
       "id": 8,
@@ -353,10 +204,10 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 10,
-        "w": 24,
-        "x": 0,
-        "y": 8
+        "h": 9,
+        "w": 19,
+        "x": 5,
+        "y": 3
       },
       "targets": [
         {
@@ -374,32 +225,21 @@
             "insertNulls": 172800000,
             "lineInterpolation": "linear",
             "thresholdsStyle": {
-              "mode": "line+area"
+              "mode": "dashed"
             }
           },
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "semi-dark-green",
+                "color": "transparent",
                 "value": null
               },
               {
-                "color": "semi-dark-yellow",
-                "value": 1.0
-              },
-              {
                 "color": "orange",
-                "value": 1.5
-              },
-              {
-                "color": "semi-dark-red",
                 "value": 2.0
               }
             ]
-          },
-          "color": {
-            "mode": "palette-classic"
           }
         }
       },
@@ -407,14 +247,17 @@
         "legend": {
           "displayMode": "list",
           "placement": "bottom",
-          "showLegend": true
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "none"
         }
       },
-      "description": "Зелёный <1.0 · жёлтый 1.0–1.5 · оранжевый 1.5–2.0 · красный >2.0. Линия 2.0 — порог алерта load15. Цифры сверху — цвет фона по тем же порогам."
+      "description": "Три интервала усреднения за выбранный период. Линия 2,0 — порог предупреждения для load15."
     },
     {
       "id": 9,
@@ -424,40 +267,42 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 18
+        "y": 13
       },
       "collapsed": false
     },
     {
       "id": 10,
       "type": "table",
-      "title": "Суточные avg / p50 / p95 / max",
+      "title": "Суточная нагрузка за последние 14 дней",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 10,
+        "h": 12,
         "w": 24,
         "x": 0,
-        "y": 19
+        "y": 14
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "WITH e AS (\n  SELECT\n    e.ga,\n    (e.ts AT TIME ZONE 'Europe/Moscow')::date AS day,\n    (e.value #>> '{}')::double precision AS v\n  FROM events e\n  WHERE e.house_id = 'house'\n    AND e.ga IN ('34/1/6','34/1/7','34/1/8')\n    AND e.ts > now() - interval '14 days'\n)\nSELECT\n  day,\n  CASE ga\n    WHEN '34/1/6' THEN 'load1'\n    WHEN '34/1/7' THEN 'load5'\n    WHEN '34/1/8' THEN 'load15'\n  END AS metric,\n  count(*) AS n,\n  round(avg(v)::numeric, 3) AS avg,\n  round(percentile_cont(0.5) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p50,\n  round(percentile_cont(0.95) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p95,\n  round(max(v)::numeric, 3) AS max\nFROM e\nWHERE v IS NOT NULL\nGROUP BY day, ga\nORDER BY day DESC, metric"
+          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT (now() AT TIME ZONE 'Europe/Moscow')::date AS today\n), measurements AS (\n  SELECT (e.ts AT TIME ZONE 'Europe/Moscow')::date AS day, e.ga, (e.value #>> '{}')::double precision AS v\n  FROM events e CROSS JOIN bounds b\n  WHERE e.house_id = 'house' AND e.ga IN ('34/1/6','34/1/7','34/1/8')\n    AND e.ts >= (b.today - 13)::timestamp AT TIME ZONE 'Europe/Moscow'\n    AND e.ts <= now()\n), stats AS (\n  SELECT day, ga, count(v) AS n, round(avg(v)::numeric, 3) AS avg,\n         round(percentile_cont(0.5) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p50,\n         round(percentile_cont(0.95) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p95,\n         round(max(v)::numeric, 3) AS max\n  FROM measurements GROUP BY day, ga\n)\nSELECT to_char(b.today - days.ago, 'DD.MM.YYYY') AS \"Дата\", metric.name AS \"Метрика\",\n       coalesce(s.n, 0) AS \"Замеров\", s.avg AS \"Средняя\", s.p50, s.p95, s.max AS \"Максимум\",\n       CASE WHEN s.n IS NULL THEN 'Нет данных' WHEN days.ago = 0 THEN 'Неполные сутки' END AS \"Примечание\"\nFROM bounds b CROSS JOIN generate_series(0, 13) AS days(ago)\nCROSS JOIN (VALUES ('34/1/6','load1',1),('34/1/7','load5',2),('34/1/8','load15',3)) metric(ga,name,pos)\nLEFT JOIN stats s ON s.day = b.today - days.ago AND s.ga = metric.ga\nORDER BY days.ago, metric.pos"
         }
       ],
-      "description": "Ячейки avg/p50/p95/max окрашены: зелёный <1 · жёлтый ≥1 · оранжевый ≥1.5 · красный ≥2.",
+      "description": "14 календарных дат по Москве, включая сегодня. Средняя, медиана, 95-й процентиль и максимум по полученным измерениям.",
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "—"
+        },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "avg"
+              "options": "Средняя"
             },
             "properties": [
               {
@@ -604,7 +449,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "max"
+              "options": "Максимум"
             },
             "properties": [
               {

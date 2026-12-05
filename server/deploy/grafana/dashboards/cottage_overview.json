@@ -202,31 +202,50 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT today_kwh AS \"Сегодня\", yesterday_kwh AS \"Вчера к этому времени\"\nFROM (WITH boundaries AS (\n    SELECT date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow' AS day,\n           now() AS at\n), windows AS (\n    SELECT 0 AS offset_days, day AS start_at, at AS end_at FROM boundaries\n    UNION ALL\n    SELECT 1, day - interval '24 hours', at - interval '24 hours' FROM boundaries\n), readings AS (\n    SELECT w.offset_days, ending.kwh - initial.kwh AS kwh\n    FROM windows w\n    LEFT JOIN LATERAL (\n        SELECT (e.value #>> '{}')::numeric AS kwh FROM events e\n        WHERE e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$' AND e.ts >= w.start_at - interval '2 hours' AND e.ts <= w.start_at\n        ORDER BY e.ts DESC LIMIT 1\n    ) initial ON true\n    LEFT JOIN LATERAL (\n        SELECT (e.value #>> '{}')::numeric AS kwh FROM events e\n        WHERE e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$' AND e.ts >= GREATEST(w.start_at, w.end_at - interval '2 hours')\n          AND e.ts <= w.end_at\n        ORDER BY e.ts DESC LIMIT 1\n    ) ending ON true\n)\nSELECT now() AS time,\n       max(kwh) FILTER (WHERE offset_days = 0 AND kwh >= 0) AS today_kwh,\n       max(kwh) FILTER (WHERE offset_days = 1 AND kwh >= 0) AS yesterday_kwh\nFROM readings) AS totals"
+          "rawSql": "SELECT today_kwh AS \"Сегодня\", yesterday_kwh AS \"Вчера к этому времени\",\n       coalesce(quality, 'По показаниям') AS \"Качество сравнения\"\nFROM (WITH boundaries AS (\n    SELECT date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow' AS day,\n           now() AS at\n), windows AS (\n    SELECT 0 AS offset_days, day AS start_at, at AS end_at FROM boundaries\n    UNION ALL\n    SELECT 1, day - interval '24 hours', at - interval '24 hours' FROM boundaries\n), readings AS (\n    SELECT w.offset_days, ending.kwh - initial.kwh AS kwh, initial.ts AS start_sample, ending.ts AS end_sample, w.start_at, w.end_at\n    FROM windows w\n    LEFT JOIN LATERAL (\n        SELECT e.ts, (e.value #>> '{}')::numeric AS kwh FROM events e\n        WHERE e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$' AND e.ts >= w.start_at - interval '2 hours' AND e.ts <= w.start_at\n        ORDER BY e.ts DESC LIMIT 1\n    ) initial ON true\n    LEFT JOIN LATERAL (\n        SELECT e.ts, (e.value #>> '{}')::numeric AS kwh FROM events e\n        WHERE e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$' AND e.ts >= GREATEST(w.start_at, w.end_at - interval '2 hours')\n          AND e.ts <= w.end_at\n        ORDER BY e.ts DESC LIMIT 1\n    ) ending ON true\n)\nSELECT now() AS time,\n       max(kwh) FILTER (WHERE offset_days = 0 AND kwh >= 0) AS today_kwh,\n       max(kwh) FILTER (WHERE offset_days = 1 AND kwh >= 0) AS yesterday_kwh,\n       string_agg(CASE offset_days WHEN 0 THEN 'Сегодня: ' ELSE 'Вчера: ' END ||\n           CASE WHEN kwh IS NULL THEN 'нет данных'\n                WHEN kwh < 0 THEN 'коррекция'\n                WHEN start_sample < start_at - interval '10 minutes'\n                  OR end_sample < end_at - interval '10 minutes' THEN '≈ слабые границы'\n                END, '; ' ORDER BY offset_days) AS quality\nFROM readings) AS totals"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 2,
+          "decimals": 1,
           "color": {
             "mode": "thresholds"
           },
           "unit": "suffix: кВт·ч",
           "noValue": "нет данных"
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Качество сравнения"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              },
+              {
+                "id": "noValue",
+                "value": ""
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
-          ]
+          ],
+          "fields": "/.*/"
         },
         "colorMode": "none",
         "graphMode": "none",
         "textMode": "value_and_name",
         "orientation": "horizontal"
       },
-      "description": "Сегодня и вчера от полуночи до одного и того же времени по МСК."
+      "description": "Расход сегодня и вчера до текущего времени МСК между последними показаниями перед границами. «≈ слабые границы»: показания отстают более 10 минут (максимум два часа); сравнение приблизительно. Пропуск или коррекция указаны отдельно."
     },
     {
       "id": 4,
@@ -247,7 +266,7 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT kwh AS \"Расход\", rub AS \"Стоимость\" FROM (SELECT now() AS time, month_kwh AS kwh, month_rub AS rub, rate1, rate2, rate3,\n       CASE WHEN month_kwh >= 6000 THEN 3\n            WHEN month_kwh >= 3900 THEN 2\n            WHEN month_kwh IS NOT NULL THEN 1 END AS tier,\n       CASE WHEN month_kwh < 3900 THEN 3900 - month_kwh\n            WHEN month_kwh < 6000 THEN 6000 - month_kwh END AS remaining_kwh,\n       status\nFROM (WITH requested AS (\n    SELECT date_trunc('month', (now())::timestamptz AT TIME ZONE 'Europe/Moscow') AS first_month,\n           date_trunc('month', ((now() + interval '1 microsecond')::timestamptz - interval '1 microsecond')\n                     AT TIME ZONE 'Europe/Moscow') + interval '1 month' AS after_month,\n           now() AT TIME ZONE 'Europe/Moscow' AS current_local\n), bounds AS NOT MATERIALIZED (\n    SELECT first_month, LEAST(after_month, current_local) AS end_local, current_local\n    FROM requested\n), tariffs(since, until, rate1, rate2, rate3) AS (\n    VALUES (date '2026-01-01', date '2026-10-01', 6.29, 6.67, 6.77),\n    (date '2026-10-01', date '2027-01-01', 7.46, 8.04, 10.86)\n),\nsamples AS (\n    SELECT e.ts AT TIME ZONE 'Europe/Moscow' AS local_ts, (e.value #>> '{}')::numeric AS reading\n    FROM events e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow') - interval '2 hours'\n      AND e.ts < (b.end_local AT TIME ZONE 'Europe/Moscow')\n), pairs AS (\n    SELECT local_ts, reading, lag(reading) OVER w AS previous,\n           lag(local_ts) OVER w AS previous_ts\n    FROM samples WINDOW w AS (ORDER BY local_ts, reading)\n), deltas AS (\n    SELECT *, local_ts::date AS day, date_trunc('month', local_ts)::date AS month,\n           local_ts - previous_ts > interval '2 hours' AS gap\n    FROM pairs\n), raw_days AS (\n    SELECT d.day, d.month, min(local_ts) AS first_sample, max(local_ts) AS last_sample,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap OR date_trunc('month', previous_ts)::date = d.month\n           ) AS raw_kwh,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap AND reading >= previous AND previous_ts::date < d.day\n                 AND date_trunc('month', previous_ts)::date = d.month\n                 AND local_ts - d.day::timestamp < d.day::timestamp - previous_ts\n           ) AS before_midnight,\n           max(greatest(reading, previous)) - min(least(reading, previous)) AS reading_span,\n           bool_or(reading < previous) AS correction\n    FROM deltas d CROSS JOIN bounds b\n    WHERE d.local_ts >= b.first_month\n    GROUP BY d.day, d.month\n), day_totals AS (\n    SELECT d.*, raw_kwh - coalesce(before_midnight, 0)\n              + coalesce(lead(before_midnight) OVER (PARTITION BY month ORDER BY day), 0) AS kwh\n    FROM raw_days d\n), midnight_gaps AS (\n    SELECT day, month, previous_ts, reading, previous FROM deltas\n    WHERE gap AND day <> previous_ts::date\n), uncertain_days AS (\n    SELECT touched.day, count(*) AS gaps, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month\n    FROM midnight_gaps d\n    CROSS JOIN LATERAL unnest(ARRAY[d.day, d.previous_ts::date]) AS touched(day)\n    GROUP BY touched.day\n), reported_days AS (\n    -- LogicMachine publishes the completed day near midnight. Later repeats\n    -- (e.g. a reconnect) do not identify a new completed day.\n    SELECT (e.ts AT TIME ZONE 'Europe/Moscow')::date - 1 AS day, min((e.value #>> '{}')::numeric) AS kwh\n    FROM events e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/58' AND e.type = 'knx.groupwrite' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow')\n      AND e.ts < LEAST((b.end_local + interval '15 minutes') AT TIME ZONE 'Europe/Moscow', now())\n      AND (e.ts AT TIME ZONE 'Europe/Moscow')::time < time '00:15'\n    GROUP BY 1 HAVING min((e.value #>> '{}')::numeric) = max((e.value #>> '{}')::numeric)\n), split_gaps AS (\n    -- Raw deltas currently book the entire gap to its later day. Only move\n    -- the part corroborated by a completed daily report and both outer ends.\n    SELECT l.day AS left_day, r.day AS right_day, x.transfer, lr.kwh IS NOT NULL AS reported_left\n    FROM midnight_gaps g\n    JOIN day_totals l ON l.day = g.previous_ts::date\n    JOIN day_totals r ON r.day = g.day\n    JOIN uncertain_days ul ON ul.day = l.day AND ul.gaps = 1\n    JOIN uncertain_days ur ON ur.day = r.day AND ur.gaps = 1\n    LEFT JOIN reported_days lr ON lr.day = l.day\n    LEFT JOIN reported_days rr ON rr.day = r.day\n    CROSS JOIN LATERAL (SELECT coalesce(lr.kwh - l.kwh, r.kwh - rr.kwh) AS transfer) x\n    WHERE r.day = l.day + 1 AND l.month = r.month\n      AND l.first_sample <= l.day + interval '2 hours'\n      AND r.last_sample >= r.day + interval '1 day' - interval '2 hours'\n      AND NOT l.correction AND NOT r.correction\n      AND x.transfer BETWEEN 0 AND g.reading - g.previous\n      AND (lr.kwh IS NULL OR rr.kwh IS NULL OR lr.kwh + rr.kwh = l.kwh + r.kwh)\n), adjustments AS (\n    SELECT side.day, max(side.transfer) AS transfer, max(side.end_shift) AS end_shift,\n           max(side.source) AS source\n    FROM split_gaps\n    CROSS JOIN LATERAL (VALUES\n        (left_day, transfer, transfer, CASE WHEN reported_left THEN 2 ELSE 1 END),\n        (right_day, -transfer, 0, CASE WHEN reported_left THEN 1 ELSE 2 END)\n    ) AS side(day, transfer, end_shift, source)\n    GROUP BY side.day HAVING count(*) = 1\n), calendar AS (\n    SELECT series::date AS day, date_trunc('month', series)::date AS month,\n           b.current_local\n    FROM bounds b CROSS JOIN LATERAL generate_series(\n        b.first_month, date_trunc('day', b.end_local - interval '1 microsecond'),\n        interval '1 day'\n    ) AS series\n), totals AS (\n    SELECT c.*, d.kwh, d.raw_kwh, d.reading_span,\n           d.first_sample, d.last_sample, d.correction,\n           u.day IS NOT NULL AS uncertain,\n           sum(d.kwh) OVER chronological AS raw_cumulative,\n           sum(d.kwh) OVER by_month AS net_month_kwh,\n           min(d.first_sample) OVER by_month AS first_month_sample,\n           max(d.last_sample) OVER by_month AS last_month_sample,\n           bool_or(d.correction) OVER by_month AS month_correction,\n           bool_or(u.crosses_month) OVER by_month AS month_gap\n    FROM calendar c LEFT JOIN day_totals d USING (day, month)\n    LEFT JOIN uncertain_days u ON u.day = c.day\n    WINDOW by_month AS (PARTITION BY c.month),\n           chronological AS (PARTITION BY c.month ORDER BY c.day ROWS UNBOUNDED PRECEDING)\n), quality AS (\n    SELECT t.*, a.source, raw_cumulative + coalesce(a.end_shift, 0) AS cumulative_kwh,\n           CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,\n           CASE WHEN a.source IS NOT NULL THEN kwh + a.transfer\n                WHEN NOT uncertain AND (NOT correction OR raw_kwh = reading_span) AND kwh >= 0\n                     AND first_sample <= day + interval '2 hours'\n                     AND last_sample >= LEAST(day + interval '1 day', current_local) - interval '2 hours'\n                THEN kwh END AS day_kwh\n    FROM totals t LEFT JOIN adjustments a USING (day)\n)\nSELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,\n       coalesce(source, CASE WHEN correction AND day_kwh IS NOT NULL THEN 3 END) AS day_source,\n       CASE WHEN day_kwh IS NOT NULL THEN\n           (CASE WHEN cumulative_kwh >= 0 THEN LEAST(cumulative_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - 6000, 0) * rate3 END) - (CASE WHEN cumulative_kwh - day_kwh >= 0 THEN LEAST(cumulative_kwh - day_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - day_kwh - 6000, 0) * rate3 END)\n       END AS day_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((LEAST(cumulative_kwh, 3900)) - (LEAST(cumulative_kwh - day_kwh, 3900))) * rate1 END AS day_tier1_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0)) - (GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0))) * rate2 END AS day_tier2_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(cumulative_kwh - 6000, 0)) - (GREATEST(cumulative_kwh - day_kwh - 6000, 0))) * rate3 END AS day_tier3_rub,\n       CASE WHEN month_kwh >= 0 THEN LEAST(month_kwh, 3900) * rate1 + GREATEST(LEAST(month_kwh, 6000) - 3900, 0) * rate2 + GREATEST(month_kwh - 6000, 0) * rate3 END AS month_rub,\n       CASE WHEN month_kwh IS NOT NULL THEN LEAST(month_kwh, 3900) END AS tier1_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN\n           GREATEST(LEAST(month_kwh, 6000) - 3900, 0)\n       END AS tier2_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN GREATEST(month_kwh - 6000, 0) END AS tier3_kwh,\n       CASE WHEN month_kwh IS NULL THEN 'Нет данных'\n            WHEN month_gap OR first_month_sample > month + interval '2 hours'\n              OR last_month_sample < LEAST(month + interval '1 month', current_local) - interval '2 hours'\n              THEN 'Неполные показания'\n            WHEN month_correction THEN 'Скачок счётчика'\n            WHEN month = date_trunc('month', current_local)::date THEN 'По сегодня'\n            ELSE 'Полный месяц' END AS status\nFROM quality LEFT JOIN tariffs ON month >= since AND month < until) AS rollup\nORDER BY day DESC LIMIT 1) AS totals"
+          "rawSql": "SELECT kwh AS \"Расход\", rub AS \"Стоимость\",\n       CASE WHEN kwh IS NOT NULL AND rub IS NULL THEN 'Тариф не задан'\n            ELSE coalesce(status, 'Нет данных') END AS \"Качество расчёта\"\nFROM (SELECT now() AS time, month_kwh AS kwh, month_rub AS rub, rate1, rate2, rate3,\n       CASE WHEN month_kwh >= 6000 THEN 3\n            WHEN month_kwh >= 3900 THEN 2\n            WHEN month_kwh IS NOT NULL THEN 1 END AS tier,\n       CASE WHEN month_kwh < 3900 THEN 3900 - month_kwh\n            WHEN month_kwh < 6000 THEN 6000 - month_kwh END AS remaining_kwh,\n       status\nFROM (WITH requested AS (\n    SELECT date_trunc('month', (now())::timestamptz AT TIME ZONE 'Europe/Moscow') AS first_month,\n           date_trunc('month', ((now() + interval '1 microsecond')::timestamptz - interval '1 microsecond')\n                     AT TIME ZONE 'Europe/Moscow') + interval '1 month' AS after_month,\n           now() AT TIME ZONE 'Europe/Moscow' AS current_local\n), bounds AS NOT MATERIALIZED (\n    SELECT first_month, LEAST(after_month, current_local) AS end_local, current_local\n    FROM requested\n), tariffs(since, until, rate1, rate2, rate3) AS (\n    VALUES (date '2026-01-01', date '2026-10-01', 6.29, 6.67, 6.77),\n    (date '2026-10-01', date '2027-01-01', 7.46, 8.04, 10.86)\n),\nsamples AS (\n    SELECT e.ts AT TIME ZONE 'Europe/Moscow' AS local_ts, (e.value #>> '{}')::numeric AS reading\n    FROM events e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow') - interval '2 hours'\n      AND e.ts < (b.end_local AT TIME ZONE 'Europe/Moscow')\n), pairs AS (\n    SELECT local_ts, reading, lag(reading) OVER w AS previous,\n           lag(local_ts) OVER w AS previous_ts\n    FROM samples WINDOW w AS (ORDER BY local_ts, reading)\n), deltas AS (\n    SELECT *, local_ts::date AS day, date_trunc('month', local_ts)::date AS month,\n           local_ts - previous_ts > interval '2 hours' AS gap\n    FROM pairs\n), raw_days AS (\n    SELECT d.day, d.month, min(local_ts) AS first_sample, max(local_ts) AS last_sample,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap OR date_trunc('month', previous_ts)::date = d.month\n           ) AS raw_kwh,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap AND reading >= previous AND previous_ts::date < d.day\n                 AND date_trunc('month', previous_ts)::date = d.month\n                 AND local_ts - d.day::timestamp < d.day::timestamp - previous_ts\n           ) AS before_midnight,\n           max(greatest(reading, previous)) - min(least(reading, previous)) AS reading_span,\n           bool_or(reading < previous) AS correction\n    FROM deltas d CROSS JOIN bounds b\n    WHERE d.local_ts >= b.first_month\n    GROUP BY d.day, d.month\n), day_totals AS (\n    SELECT d.*, raw_kwh - coalesce(before_midnight, 0)\n              + coalesce(lead(before_midnight) OVER (PARTITION BY month ORDER BY day), 0) AS kwh\n    FROM raw_days d\n), midnight_gaps AS (\n    SELECT day, month, previous_ts, reading, previous FROM deltas\n    WHERE gap AND day <> previous_ts::date\n), uncertain_days AS (\n    SELECT touched.day, count(*) AS gaps, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month\n    FROM midnight_gaps d\n    CROSS JOIN LATERAL unnest(ARRAY[d.day, d.previous_ts::date]) AS touched(day)\n    GROUP BY touched.day\n), reported_days AS (\n    -- LogicMachine publishes the completed day near midnight. Later repeats\n    -- (e.g. a reconnect) do not identify a new completed day.\n    SELECT (e.ts AT TIME ZONE 'Europe/Moscow')::date - 1 AS day, min((e.value #>> '{}')::numeric) AS kwh\n    FROM events e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/58' AND e.type = 'knx.groupwrite' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow')\n      AND e.ts < LEAST((b.end_local + interval '15 minutes') AT TIME ZONE 'Europe/Moscow', now())\n      AND (e.ts AT TIME ZONE 'Europe/Moscow')::time < time '00:15'\n    GROUP BY 1 HAVING min((e.value #>> '{}')::numeric) = max((e.value #>> '{}')::numeric)\n), split_gaps AS (\n    -- Raw deltas currently book the entire gap to its later day. Only move\n    -- the part corroborated by a completed daily report and both outer ends.\n    SELECT l.day AS left_day, r.day AS right_day, x.transfer, lr.kwh IS NOT NULL AS reported_left\n    FROM midnight_gaps g\n    JOIN day_totals l ON l.day = g.previous_ts::date\n    JOIN day_totals r ON r.day = g.day\n    JOIN uncertain_days ul ON ul.day = l.day AND ul.gaps = 1\n    JOIN uncertain_days ur ON ur.day = r.day AND ur.gaps = 1\n    LEFT JOIN reported_days lr ON lr.day = l.day\n    LEFT JOIN reported_days rr ON rr.day = r.day\n    CROSS JOIN LATERAL (SELECT coalesce(lr.kwh - l.kwh, r.kwh - rr.kwh) AS transfer) x\n    WHERE r.day = l.day + 1 AND l.month = r.month\n      AND l.first_sample <= l.day + interval '2 hours'\n      AND r.last_sample >= r.day + interval '1 day' - interval '2 hours'\n      AND NOT l.correction AND NOT r.correction\n      AND x.transfer BETWEEN 0 AND g.reading - g.previous\n      AND (lr.kwh IS NULL OR rr.kwh IS NULL OR lr.kwh + rr.kwh = l.kwh + r.kwh)\n), adjustments AS (\n    SELECT side.day, max(side.transfer) AS transfer, max(side.end_shift) AS end_shift,\n           max(side.source) AS source\n    FROM split_gaps\n    CROSS JOIN LATERAL (VALUES\n        (left_day, transfer, transfer, CASE WHEN reported_left THEN 2 ELSE 1 END),\n        (right_day, -transfer, 0, CASE WHEN reported_left THEN 1 ELSE 2 END)\n    ) AS side(day, transfer, end_shift, source)\n    GROUP BY side.day HAVING count(*) = 1\n), calendar AS (\n    SELECT series::date AS day, date_trunc('month', series)::date AS month,\n           b.current_local\n    FROM bounds b CROSS JOIN LATERAL generate_series(\n        b.first_month, date_trunc('day', b.end_local - interval '1 microsecond'),\n        interval '1 day'\n    ) AS series\n), totals AS (\n    SELECT c.*, d.kwh, d.raw_kwh, d.reading_span,\n           d.first_sample, d.last_sample, d.correction,\n           u.day IS NOT NULL AS uncertain,\n           sum(d.kwh) OVER chronological AS raw_cumulative,\n           sum(d.kwh) OVER by_month AS net_month_kwh,\n           min(d.first_sample) OVER by_month AS first_month_sample,\n           max(d.last_sample) OVER by_month AS last_month_sample,\n           bool_or(d.correction) OVER by_month AS month_correction,\n           bool_or(u.crosses_month) OVER by_month AS month_gap\n    FROM calendar c LEFT JOIN day_totals d USING (day, month)\n    LEFT JOIN uncertain_days u ON u.day = c.day\n    WINDOW by_month AS (PARTITION BY c.month),\n           chronological AS (PARTITION BY c.month ORDER BY c.day ROWS UNBOUNDED PRECEDING)\n), quality AS (\n    SELECT t.*, a.source, raw_cumulative + coalesce(a.end_shift, 0) AS cumulative_kwh,\n           CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,\n           CASE WHEN a.source IS NOT NULL THEN kwh + a.transfer\n                WHEN NOT uncertain AND (NOT correction OR raw_kwh = reading_span) AND kwh >= 0\n                     AND first_sample <= day + interval '2 hours'\n                     AND last_sample >= LEAST(day + interval '1 day', current_local) - interval '2 hours'\n                THEN kwh END AS day_kwh\n    FROM totals t LEFT JOIN adjustments a USING (day)\n)\nSELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,\n       coalesce(source, CASE WHEN correction AND day_kwh IS NOT NULL THEN 3 END) AS day_source,\n       CASE WHEN day_kwh IS NOT NULL THEN\n           (CASE WHEN cumulative_kwh >= 0 THEN LEAST(cumulative_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - 6000, 0) * rate3 END) - (CASE WHEN cumulative_kwh - day_kwh >= 0 THEN LEAST(cumulative_kwh - day_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - day_kwh - 6000, 0) * rate3 END)\n       END AS day_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((LEAST(cumulative_kwh, 3900)) - (LEAST(cumulative_kwh - day_kwh, 3900))) * rate1 END AS day_tier1_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0)) - (GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0))) * rate2 END AS day_tier2_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(cumulative_kwh - 6000, 0)) - (GREATEST(cumulative_kwh - day_kwh - 6000, 0))) * rate3 END AS day_tier3_rub,\n       CASE WHEN month_kwh >= 0 THEN LEAST(month_kwh, 3900) * rate1 + GREATEST(LEAST(month_kwh, 6000) - 3900, 0) * rate2 + GREATEST(month_kwh - 6000, 0) * rate3 END AS month_rub,\n       CASE WHEN month_kwh IS NOT NULL THEN LEAST(month_kwh, 3900) END AS tier1_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN\n           GREATEST(LEAST(month_kwh, 6000) - 3900, 0)\n       END AS tier2_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN GREATEST(month_kwh - 6000, 0) END AS tier3_kwh,\n       CASE WHEN month_kwh IS NULL THEN 'Нет данных'\n            WHEN month_gap OR first_month_sample > month + interval '2 hours'\n              OR last_month_sample < LEAST(month + interval '1 month', current_local) - interval '2 hours'\n              THEN 'Неполные показания'\n            WHEN month_correction THEN 'Скачок счётчика'\n            WHEN month = date_trunc('month', current_local)::date THEN 'По сегодня'\n            ELSE 'Полный месяц' END AS status\nFROM quality LEFT JOIN tariffs ON month >= since AND month < until) AS rollup\nORDER BY day DESC LIMIT 1) AS totals"
         }
       ],
       "fieldConfig": {
@@ -289,7 +308,8 @@
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
-          ]
+          ],
+          "fields": "/.*/"
         },
         "colorMode": "none",
         "graphMode": "none",
@@ -567,1587 +587,154 @@
     },
     {
       "id": 11,
-      "type": "row",
-      "title": "Свет",
+      "type": "table",
+      "title": "Где включён свет",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
       "gridPos": {
-        "h": 1,
-        "w": 24,
+        "h": 8,
+        "w": 12,
         "x": 0,
         "y": 16
       },
-      "collapsed": false
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH known AS (\nSELECT l.name, l.url, lower(cs.value #>> '{}') AS state\nFROM (VALUES ('Гостиная · 1 этаж', '1/2/6', '/grafana/d/cottage-lights/?viewPanel=3'),\n('Кухня · 1 этаж', '1/2/7', '/grafana/d/cottage-lights/?viewPanel=3'),\n('Спальня · 1 этаж', '1/2/4', '/grafana/d/cottage-lights/?viewPanel=3'),\n('Холл · 1 этаж', '1/2/3', '/grafana/d/cottage-lights/?viewPanel=3'),\n('Тамбур · 1 этаж', '1/2/2', '/grafana/d/cottage-lights/?viewPanel=3'),\n('Серверная · 1 этаж', '1/2/9', '/grafana/d/cottage-lights/?viewPanel=3'),\n('Ванная · 1 этаж', '1/2/8', '/grafana/d/cottage-lights/?viewPanel=3'),\n('Торшер · 1 этаж', '1/2/18', '/grafana/d/cottage-lights/?viewPanel=3'),\n('Подсветка кухня · 1 этаж', '1/2/19', '/grafana/d/cottage-lights/?viewPanel=3'),\n('Настя · 2 этаж', '1/2/12', '/grafana/d/cottage-lights/?viewPanel=4'),\n('Тим · 2 этаж', '1/2/13', '/grafana/d/cottage-lights/?viewPanel=4'),\n('Кабинет · 2 этаж', '1/2/14', '/grafana/d/cottage-lights/?viewPanel=4'),\n('Холл 2эт · 2 этаж', '1/2/15', '/grafana/d/cottage-lights/?viewPanel=4'),\n('Гостевая · 2 этаж', '1/2/11', '/grafana/d/cottage-lights/?viewPanel=4'),\n('Ванна 2эт · 2 этаж', '1/2/16', '/grafana/d/cottage-lights/?viewPanel=4'),\n('Чердак · 2 этаж', '1/2/17', '/grafana/d/cottage-lights/?viewPanel=4'),\n('Тайфайтер · 2 этаж', '1/2/20', '/grafana/d/cottage-lights/?viewPanel=4'),\n('Крыльцо · Улица', '1/2/1', '/grafana/d/cottage-lights/?viewPanel=5'),\n('Терраса · Улица', '1/2/5', '/grafana/d/cottage-lights/?viewPanel=5'),\n('Балкон · Улица', '1/2/10', '/grafana/d/cottage-lights/?viewPanel=5')) l(name, ga, url)\nLEFT JOIN current_state cs ON cs.house_id = 'house' AND replace(cs.ga, '-', '/') = l.ga\n), visible AS (\nSELECT name AS \"Место / устройство\",\n       CASE WHEN state IN ('true','t','1') THEN 'Включён' ELSE 'Состояние неизвестно' END AS \"Состояние\",\n       url AS \"Подробнее\"\nFROM known WHERE state IN ('true','t','1') OR state IS NULL OR state NOT IN ('false','f','0')\n)\nSELECT * FROM visible\nUNION ALL SELECT 'Все помещения', 'Весь свет выключен', '/grafana/d/cottage-lights/'\nWHERE NOT EXISTS (SELECT 1 FROM visible)\nORDER BY 2, 1"
+        }
+      ],
+      "description": "Показаны включённые и неизвестные статусы 1/2/*. Пустой список подтверждён явно; снимок состояния не подтверждает связь с датчиком.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Подробнее"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Место / устройство"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Открыть подробности",
+                    "url": "${__data.fields[Подробнее]}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
     },
     {
       "id": 12,
-      "type": "canvas",
-      "title": "1 этаж",
+      "type": "table",
+      "title": "Что требует внимания",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 12,
-        "w": 10,
-        "x": 0,
-        "y": 17
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/6' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Гостиная\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/7' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Кухня\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/4' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Спальня\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/3' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Холл\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/2' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Тамбур\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/9' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Серверная\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/8' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Ванная\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/18' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Торшер\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/19' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Подсветка кухня\"\nFROM current_state cs\nWHERE cs.house_id = 'house'\n  AND replace(cs.ga, '-', '/') IN ('1/2/6', '1/2/7', '1/2/4', '1/2/3', '1/2/2', '1/2/9', '1/2/8', '1/2/18', '1/2/19')"
+          "rawSql": "WITH issues AS (\nSELECT 'Дом' AS place, 'Контроллер offline или last_seen старше 3 минут' AS issue,\n       '/grafana/d/cottage-lm-load/' AS url\nWHERE NOT EXISTS (SELECT 1 FROM houses WHERE house_id = 'house'\n  AND online_status = 'online' AND last_seen > now() - interval '3 minutes')\nUNION ALL\nSELECT z.name, 'Пол ≥28 °C: ' || round((cs.value #>> '{}')::numeric, 1)::text || ' °C',\n       '/grafana/d/cottage-climate/?var-climate_room=' || replace(z.room, ' ', '%20')\nFROM (VALUES ('Тамбур', '1/3/2', 'Тамбур'),('Холл 1', '1/3/3', 'Холл 1эт'),('Спальня', '1/3/4', 'Спальня 1эт'),('Гостиная 1', '1/3/5', 'Гостиная'),('Гостиная 2', '1/3/6', 'Гостиная'),('Кухня', '1/3/7', 'Кухня'),('Ванная 1', '1/3/8', 'Ванная 1эт'),('Холл 2', '1/3/10', 'Холл 2эт'),('Гостевая', '1/3/11', 'Гостевая'),('Настя', '1/3/12', 'Настя'),('Тим', '1/3/13', 'Тим'),('Ванная 2', '1/3/14', 'Ванная 2эт'),('Кабинет', '1/3/15', 'Кабинет')) z(name, ga, room)\nJOIN current_state cs ON cs.house_id = 'house' AND replace(cs.ga, '-', '/') = z.ga\nWHERE CASE WHEN jsonb_typeof(cs.value) = 'number' THEN (cs.value #>> '{}')::numeric >= 28 ELSE false END\nUNION ALL\nSELECT b.name, CASE WHEN jsonb_typeof(cs.value) = 'number'\n  THEN 'Заменить батарейку: ' || round((cs.value #>> '{}')::numeric)::text || ' %'\n  ELSE 'Заряд батарейки неизвестен' END,\n       '/grafana/d/cottage-batteries/?var-battery=' || b.ga\nFROM (VALUES ('Серверная', '33/1/3'),('Спальня 1эт', '33/1/6'),('Гостиная', '33/1/9'),('Ванная 1эт', '33/1/12'),('Кухня', '33/1/15'),('Кабинет', '33/1/18'),('Тим', '33/1/21'),('Настя', '33/1/24'),('Холл 2эт', '33/1/27'),('Холл 1эт', '33/1/30'),('Ванная 2эт', '33/1/33'),('Гостевая', '33/1/36'),('PIR sensor 1', '32/7/15')) b(name, ga)\nLEFT JOIN current_state cs ON cs.house_id = 'house' AND replace(cs.ga, '-', '/') = b.ga\nWHERE CASE WHEN jsonb_typeof(cs.value) = 'number' THEN (cs.value #>> '{}')::numeric < 20 ELSE true END\nUNION ALL\nSELECT 'Электроэнергия', coalesce(status, 'Нет данных') || CASE WHEN kwh IS NOT NULL AND rub IS NULL THEN ' · Тариф не задан' ELSE '' END,\n       '/grafana/d/cottage-energy/'\nFROM (SELECT now() AS time, month_kwh AS kwh, month_rub AS rub, rate1, rate2, rate3,\n       CASE WHEN month_kwh >= 6000 THEN 3\n            WHEN month_kwh >= 3900 THEN 2\n            WHEN month_kwh IS NOT NULL THEN 1 END AS tier,\n       CASE WHEN month_kwh < 3900 THEN 3900 - month_kwh\n            WHEN month_kwh < 6000 THEN 6000 - month_kwh END AS remaining_kwh,\n       status\nFROM (WITH requested AS (\n    SELECT date_trunc('month', (now())::timestamptz AT TIME ZONE 'Europe/Moscow') AS first_month,\n           date_trunc('month', ((now() + interval '1 microsecond')::timestamptz - interval '1 microsecond')\n                     AT TIME ZONE 'Europe/Moscow') + interval '1 month' AS after_month,\n           now() AT TIME ZONE 'Europe/Moscow' AS current_local\n), bounds AS NOT MATERIALIZED (\n    SELECT first_month, LEAST(after_month, current_local) AS end_local, current_local\n    FROM requested\n), tariffs(since, until, rate1, rate2, rate3) AS (\n    VALUES (date '2026-01-01', date '2026-10-01', 6.29, 6.67, 6.77),\n    (date '2026-10-01', date '2027-01-01', 7.46, 8.04, 10.86)\n),\nsamples AS (\n    SELECT e.ts AT TIME ZONE 'Europe/Moscow' AS local_ts, (e.value #>> '{}')::numeric AS reading\n    FROM events e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow') - interval '2 hours'\n      AND e.ts < (b.end_local AT TIME ZONE 'Europe/Moscow')\n), pairs AS (\n    SELECT local_ts, reading, lag(reading) OVER w AS previous,\n           lag(local_ts) OVER w AS previous_ts\n    FROM samples WINDOW w AS (ORDER BY local_ts, reading)\n), deltas AS (\n    SELECT *, local_ts::date AS day, date_trunc('month', local_ts)::date AS month,\n           local_ts - previous_ts > interval '2 hours' AS gap\n    FROM pairs\n), raw_days AS (\n    SELECT d.day, d.month, min(local_ts) AS first_sample, max(local_ts) AS last_sample,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap OR date_trunc('month', previous_ts)::date = d.month\n           ) AS raw_kwh,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap AND reading >= previous AND previous_ts::date < d.day\n                 AND date_trunc('month', previous_ts)::date = d.month\n                 AND local_ts - d.day::timestamp < d.day::timestamp - previous_ts\n           ) AS before_midnight,\n           max(greatest(reading, previous)) - min(least(reading, previous)) AS reading_span,\n           bool_or(reading < previous) AS correction\n    FROM deltas d CROSS JOIN bounds b\n    WHERE d.local_ts >= b.first_month\n    GROUP BY d.day, d.month\n), day_totals AS (\n    SELECT d.*, raw_kwh - coalesce(before_midnight, 0)\n              + coalesce(lead(before_midnight) OVER (PARTITION BY month ORDER BY day), 0) AS kwh\n    FROM raw_days d\n), midnight_gaps AS (\n    SELECT day, month, previous_ts, reading, previous FROM deltas\n    WHERE gap AND day <> previous_ts::date\n), uncertain_days AS (\n    SELECT touched.day, count(*) AS gaps, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month\n    FROM midnight_gaps d\n    CROSS JOIN LATERAL unnest(ARRAY[d.day, d.previous_ts::date]) AS touched(day)\n    GROUP BY touched.day\n), reported_days AS (\n    -- LogicMachine publishes the completed day near midnight. Later repeats\n    -- (e.g. a reconnect) do not identify a new completed day.\n    SELECT (e.ts AT TIME ZONE 'Europe/Moscow')::date - 1 AS day, min((e.value #>> '{}')::numeric) AS kwh\n    FROM events e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/58' AND e.type = 'knx.groupwrite' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow')\n      AND e.ts < LEAST((b.end_local + interval '15 minutes') AT TIME ZONE 'Europe/Moscow', now())\n      AND (e.ts AT TIME ZONE 'Europe/Moscow')::time < time '00:15'\n    GROUP BY 1 HAVING min((e.value #>> '{}')::numeric) = max((e.value #>> '{}')::numeric)\n), split_gaps AS (\n    -- Raw deltas currently book the entire gap to its later day. Only move\n    -- the part corroborated by a completed daily report and both outer ends.\n    SELECT l.day AS left_day, r.day AS right_day, x.transfer, lr.kwh IS NOT NULL AS reported_left\n    FROM midnight_gaps g\n    JOIN day_totals l ON l.day = g.previous_ts::date\n    JOIN day_totals r ON r.day = g.day\n    JOIN uncertain_days ul ON ul.day = l.day AND ul.gaps = 1\n    JOIN uncertain_days ur ON ur.day = r.day AND ur.gaps = 1\n    LEFT JOIN reported_days lr ON lr.day = l.day\n    LEFT JOIN reported_days rr ON rr.day = r.day\n    CROSS JOIN LATERAL (SELECT coalesce(lr.kwh - l.kwh, r.kwh - rr.kwh) AS transfer) x\n    WHERE r.day = l.day + 1 AND l.month = r.month\n      AND l.first_sample <= l.day + interval '2 hours'\n      AND r.last_sample >= r.day + interval '1 day' - interval '2 hours'\n      AND NOT l.correction AND NOT r.correction\n      AND x.transfer BETWEEN 0 AND g.reading - g.previous\n      AND (lr.kwh IS NULL OR rr.kwh IS NULL OR lr.kwh + rr.kwh = l.kwh + r.kwh)\n), adjustments AS (\n    SELECT side.day, max(side.transfer) AS transfer, max(side.end_shift) AS end_shift,\n           max(side.source) AS source\n    FROM split_gaps\n    CROSS JOIN LATERAL (VALUES\n        (left_day, transfer, transfer, CASE WHEN reported_left THEN 2 ELSE 1 END),\n        (right_day, -transfer, 0, CASE WHEN reported_left THEN 1 ELSE 2 END)\n    ) AS side(day, transfer, end_shift, source)\n    GROUP BY side.day HAVING count(*) = 1\n), calendar AS (\n    SELECT series::date AS day, date_trunc('month', series)::date AS month,\n           b.current_local\n    FROM bounds b CROSS JOIN LATERAL generate_series(\n        b.first_month, date_trunc('day', b.end_local - interval '1 microsecond'),\n        interval '1 day'\n    ) AS series\n), totals AS (\n    SELECT c.*, d.kwh, d.raw_kwh, d.reading_span,\n           d.first_sample, d.last_sample, d.correction,\n           u.day IS NOT NULL AS uncertain,\n           sum(d.kwh) OVER chronological AS raw_cumulative,\n           sum(d.kwh) OVER by_month AS net_month_kwh,\n           min(d.first_sample) OVER by_month AS first_month_sample,\n           max(d.last_sample) OVER by_month AS last_month_sample,\n           bool_or(d.correction) OVER by_month AS month_correction,\n           bool_or(u.crosses_month) OVER by_month AS month_gap\n    FROM calendar c LEFT JOIN day_totals d USING (day, month)\n    LEFT JOIN uncertain_days u ON u.day = c.day\n    WINDOW by_month AS (PARTITION BY c.month),\n           chronological AS (PARTITION BY c.month ORDER BY c.day ROWS UNBOUNDED PRECEDING)\n), quality AS (\n    SELECT t.*, a.source, raw_cumulative + coalesce(a.end_shift, 0) AS cumulative_kwh,\n           CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,\n           CASE WHEN a.source IS NOT NULL THEN kwh + a.transfer\n                WHEN NOT uncertain AND (NOT correction OR raw_kwh = reading_span) AND kwh >= 0\n                     AND first_sample <= day + interval '2 hours'\n                     AND last_sample >= LEAST(day + interval '1 day', current_local) - interval '2 hours'\n                THEN kwh END AS day_kwh\n    FROM totals t LEFT JOIN adjustments a USING (day)\n)\nSELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,\n       coalesce(source, CASE WHEN correction AND day_kwh IS NOT NULL THEN 3 END) AS day_source,\n       CASE WHEN day_kwh IS NOT NULL THEN\n           (CASE WHEN cumulative_kwh >= 0 THEN LEAST(cumulative_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - 6000, 0) * rate3 END) - (CASE WHEN cumulative_kwh - day_kwh >= 0 THEN LEAST(cumulative_kwh - day_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - day_kwh - 6000, 0) * rate3 END)\n       END AS day_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((LEAST(cumulative_kwh, 3900)) - (LEAST(cumulative_kwh - day_kwh, 3900))) * rate1 END AS day_tier1_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0)) - (GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0))) * rate2 END AS day_tier2_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(cumulative_kwh - 6000, 0)) - (GREATEST(cumulative_kwh - day_kwh - 6000, 0))) * rate3 END AS day_tier3_rub,\n       CASE WHEN month_kwh >= 0 THEN LEAST(month_kwh, 3900) * rate1 + GREATEST(LEAST(month_kwh, 6000) - 3900, 0) * rate2 + GREATEST(month_kwh - 6000, 0) * rate3 END AS month_rub,\n       CASE WHEN month_kwh IS NOT NULL THEN LEAST(month_kwh, 3900) END AS tier1_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN\n           GREATEST(LEAST(month_kwh, 6000) - 3900, 0)\n       END AS tier2_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN GREATEST(month_kwh - 6000, 0) END AS tier3_kwh,\n       CASE WHEN month_kwh IS NULL THEN 'Нет данных'\n            WHEN month_gap OR first_month_sample > month + interval '2 hours'\n              OR last_month_sample < LEAST(month + interval '1 month', current_local) - interval '2 hours'\n              THEN 'Неполные показания'\n            WHEN month_correction THEN 'Скачок счётчика'\n            WHEN month = date_trunc('month', current_local)::date THEN 'По сегодня'\n            ELSE 'Полный месяц' END AS status\nFROM quality LEFT JOIN tariffs ON month >= since AND month < until) AS rollup\nORDER BY day DESC LIMIT 1) m\nWHERE status IS NULL OR status NOT IN ('По сегодня', 'Полный месяц') OR (kwh IS NOT NULL AND rub IS NULL)\n)\nSELECT place AS \"Место / устройство\", issue AS \"Что проверить\", url AS \"Подробнее\" FROM issues\nUNION ALL SELECT 'Дом', 'По проверенным показателям отклонений нет', '/grafana/d/cottage-climate/'\nWHERE NOT EXISTS (SELECT 1 FROM issues)\nORDER BY 1"
         }
       ],
-      "options": {
-        "inlineEditing": false,
-        "showAdvancedTypes": true,
-        "panZoom": false,
-        "zoomToContent": true,
-        "tooltip": {
-          "mode": "none"
+      "description": "Проверки: доступность контроллера (3 мин), физическая температура пола ≥28 °C, батарейки <20% или без заряда, качество месячного расчёта. Давность KNX не доказывает отсутствие связи Zigbee.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "inspect": true
+          }
         },
-        "root": {
-          "name": "Element",
-          "type": "frame",
-          "elements": [
-            {
-              "name": "Гостиная icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 8,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Гостиная"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Подробнее"
             },
-            {
-              "name": "Гостиная label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 96,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Гостиная"
-                },
-                "size": 11
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
               }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Место / устройство"
             },
-            {
-              "name": "Кухня icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 8,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Кухня"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Открыть подробности",
+                    "url": "${__data.fields[Подробнее]}",
+                    "targetBlank": false
+                  }
+                ]
               }
-            },
-            {
-              "name": "Кухня label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 96,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Кухня"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Спальня icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 216,
-                "top": 8,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Спальня"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Спальня label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 216,
-                "top": 96,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Спальня"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Холл icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 128,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Холл"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Холл label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 216,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Холл"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Тамбур icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 128,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Тамбур"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Тамбур label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 216,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Тамбур"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Серверная icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 216,
-                "top": 128,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Серверная"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Серверная label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 216,
-                "top": 216,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Серверная"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Ванная icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 248,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Ванная"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Ванная label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 336,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Ванная"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Торшер icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 248,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Торшер"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Торшер label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 336,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Торшер"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Подсветка кухня icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 216,
-                "top": 248,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Подсветка кухня"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Подсветка кухня label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 216,
-                "top": 336,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Подсветка кухня"
-                },
-                "size": 11
-              }
-            }
-          ]
-        }
+            ]
+          }
+        ]
       },
-      "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
     },
     {
       "id": 13,
-      "type": "canvas",
-      "title": "2 этаж",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 12,
-        "w": 10,
-        "x": 10,
-        "y": 17
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/12' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Настя\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/13' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Тим\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/14' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Кабинет\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/15' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Холл 2эт\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/11' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Гостевая\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/16' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Ванна 2эт\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/17' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Чердак\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/20' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Тайфайтер\"\nFROM current_state cs\nWHERE cs.house_id = 'house'\n  AND replace(cs.ga, '-', '/') IN ('1/2/12', '1/2/13', '1/2/14', '1/2/15', '1/2/11', '1/2/16', '1/2/17', '1/2/20')"
-        }
-      ],
-      "options": {
-        "inlineEditing": false,
-        "showAdvancedTypes": true,
-        "panZoom": false,
-        "zoomToContent": true,
-        "tooltip": {
-          "mode": "none"
-        },
-        "root": {
-          "name": "Element",
-          "type": "frame",
-          "elements": [
-            {
-              "name": "Настя icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 8,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Настя"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Настя label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 96,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Настя"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Тим icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 8,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Тим"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Тим label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 96,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Тим"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Кабинет icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 216,
-                "top": 8,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Кабинет"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Кабинет label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 216,
-                "top": 96,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Кабинет"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Холл 2эт icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 128,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Холл 2эт"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Холл 2эт label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 216,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Холл 2эт"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Гостевая icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 128,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Гостевая"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Гостевая label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 216,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Гостевая"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Ванна 2эт icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 216,
-                "top": 128,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Ванна 2эт"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Ванна 2эт label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 216,
-                "top": 216,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Ванна 2эт"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Чердак icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 248,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Чердак"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Чердак label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 336,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Чердак"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Тайфайтер icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 248,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Тайфайтер"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Тайфайтер label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 112,
-                "top": 336,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Тайфайтер"
-                },
-                "size": 11
-              }
-            }
-          ]
-        }
-      },
-      "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
-    },
-    {
-      "id": 14,
-      "type": "canvas",
-      "title": "Улица",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 12,
-        "w": 4,
-        "x": 20,
-        "y": 17
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/1' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Крыльцо\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/5' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Терраса\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/10' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Балкон\"\nFROM current_state cs\nWHERE cs.house_id = 'house'\n  AND replace(cs.ga, '-', '/') IN ('1/2/1', '1/2/5', '1/2/10')"
-        }
-      ],
-      "options": {
-        "inlineEditing": false,
-        "showAdvancedTypes": true,
-        "panZoom": false,
-        "zoomToContent": true,
-        "tooltip": {
-          "mode": "none"
-        },
-        "root": {
-          "name": "Element",
-          "type": "frame",
-          "elements": [
-            {
-              "name": "Крыльцо icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 8,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Крыльцо"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Крыльцо label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 96,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Крыльцо"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Терраса icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 128,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Терраса"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Терраса label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 216,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Терраса"
-                },
-                "size": 11
-              }
-            },
-            {
-              "name": "Балкон icon",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 248,
-                "width": 88,
-                "height": 88,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                },
-                "image": {
-                  "mode": "field",
-                  "field": "Балкон"
-                },
-                "size": "contain"
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                }
-              }
-            },
-            {
-              "name": "Балкон label",
-              "type": "rectangle",
-              "constraint": {
-                "horizontal": "left",
-                "vertical": "top"
-              },
-              "placement": {
-                "left": 8,
-                "top": 336,
-                "width": 88,
-                "height": 22,
-                "rotation": 0
-              },
-              "background": {
-                "color": {
-                  "fixed": "transparent"
-                }
-              },
-              "border": {
-                "width": 0
-              },
-              "connections": [],
-              "config": {
-                "align": "center",
-                "valign": "middle",
-                "color": {
-                  "fixed": "#C8C8C8"
-                },
-                "text": {
-                  "mode": "fixed",
-                  "fixed": "Балкон"
-                },
-                "size": 11
-              }
-            }
-          ]
-        }
-      },
-      "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
-    },
-    {
-      "id": 15,
       "type": "row",
       "title": "Тёплые полы",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 29
+        "y": 24
       },
       "collapsed": false
     },
     {
-      "id": 16,
+      "id": 14,
       "type": "stat",
       "title": "Реле зон",
       "datasource": {
@@ -2158,7 +745,7 @@
         "h": 5,
         "w": 24,
         "x": 0,
-        "y": 30
+        "y": 25
       },
       "targets": [
         {
@@ -2225,66 +812,6 @@
         "showPercentChange": false
       },
       "description": "Оранжевая плитка = реле зоны греет. Статусы 1/5/*."
-    },
-    {
-      "id": 17,
-      "type": "row",
-      "title": "Температура и влажность в помещениях (воздух 33/1/*)",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 35
-      },
-      "collapsed": false
-    },
-    {
-      "id": 18,
-      "type": "table",
-      "title": "Воздух °C",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 36
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT\n  CASE o.ga\n    WHEN '33/1/7' THEN 'Гостиная'\n    WHEN '33/1/13' THEN 'Кухня'\n    WHEN '33/1/4' THEN 'Спальня 1эт'\n    WHEN '33/1/28' THEN 'Холл 1эт'\n    WHEN '33/1/10' THEN 'Ванная 1эт'\n    WHEN '33/1/1' THEN 'Серверная'\n    WHEN '33/1/34' THEN 'Гостевая'\n    WHEN '33/1/22' THEN 'Настя'\n    WHEN '33/1/19' THEN 'Тим'\n    WHEN '33/1/16' THEN 'Кабинет'\n    WHEN '33/1/25' THEN 'Холл 2эт'\n    WHEN '33/1/31' THEN 'Ванная 2эт'\n    ELSE o.name\n  END AS room,\n  round((cs.value #>> '{}')::double precision::numeric, 2) AS temp_c,\n  cs.ts AS updated\nFROM objects o\nJOIN current_state cs ON cs.house_id = o.house_id AND replace(cs.ga, '-', '/') = o.ga\nWHERE o.house_id = 'house'\n  AND o.tags LIKE '%temperature%'\n  AND o.ga LIKE '33/1/%'\nORDER BY room"
-        }
-      ],
-      "description": "Температура воздуха в помещении (Zigbee 33/1/*), не пол."
-    },
-    {
-      "id": 19,
-      "type": "table",
-      "title": "Влажность %",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 36
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT\n  CASE o.ga\n    WHEN '33/1/8' THEN 'Гостиная'\n    WHEN '33/1/14' THEN 'Кухня'\n    WHEN '33/1/5' THEN 'Спальня 1эт'\n    WHEN '33/1/29' THEN 'Холл 1эт'\n    WHEN '33/1/11' THEN 'Ванная 1эт'\n    WHEN '33/1/2' THEN 'Серверная'\n    WHEN '33/1/35' THEN 'Гостевая'\n    WHEN '33/1/23' THEN 'Настя'\n    WHEN '33/1/20' THEN 'Тим'\n    WHEN '33/1/17' THEN 'Кабинет'\n    WHEN '33/1/26' THEN 'Холл 2эт'\n    WHEN '33/1/32' THEN 'Ванная 2эт'\n    ELSE o.name\n  END AS room,\n  round((cs.value #>> '{}')::double precision::numeric, 0) AS humidity_pct,\n  cs.ts AS updated\nFROM objects o\nJOIN current_state cs ON cs.house_id = o.house_id AND replace(cs.ga, '-', '/') = o.ga\nWHERE o.house_id = 'house'\n  AND o.tags LIKE '%humidity%'\n  AND o.ga LIKE '33/1/%'\nORDER BY room"
-        }
-      ],
-      "description": "Влажность воздуха в помещениях (Zigbee 33/1/*)."
     }
   ]
 }
