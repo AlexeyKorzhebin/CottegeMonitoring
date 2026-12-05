@@ -1455,10 +1455,7 @@ FROM ({energy_monthly_history_sql()}) m ORDER BY m.month DESC"""
         "tooltip": {"mode": "multi", "sort": "none"},
     }
     panels.append(compare)
-    diagnostics = row("Подробнее · нагрузка по часам и качество сети", 35)
-    diagnostics["collapsed"] = True
-    diagnostics["panels"] = []
-    details = diagnostics["panels"]
+    panels.append(row("Технические показатели · мощность, напряжение и ток по фазам", 35))
     hourly = timeseries(
         "Расход по часам", 0, 36, 24, 7, energy_hour_sql(),
         unit="suffix: кВт·ч", description=(
@@ -1469,7 +1466,7 @@ FROM ({energy_monthly_history_sql()}) m ORDER BY m.month DESC"""
     hourly["fieldConfig"]["defaults"]["custom"].update(
         {"drawStyle": "bars", "fillOpacity": 75, "spanNulls": False, "lineWidth": 0}
     )
-    details.append(hourly)
+    panels.append(hourly)
 
     y = 43
     diagnostic = (
@@ -1480,7 +1477,7 @@ FROM ({energy_monthly_history_sql()}) m ORDER BY m.month DESC"""
         ("Частота", "32/1/7", "hertz", 1),
     )
     for x, (title, ga, unit, decimals) in zip((0, 5, 10, 15, 20), diagnostic):
-        details.append(stat(
+        panels.append(stat(
             title, x, y, 4 if x == 20 else 5, 4,
             f"""SELECT cs.ts AS time, {CS_NUM} AS value
 FROM current_state cs WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'""",
@@ -1488,7 +1485,7 @@ FROM current_state cs WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'""",
         ))
     y += 4
 
-    details.append(
+    panels.append(
         timeseries(
             "Total P",
             0,
@@ -1501,7 +1498,7 @@ FROM current_state cs WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'""",
         )
     )
     y += 8
-    details.append(
+    panels.append(
         timeseries(
             "Мощность по фазам (P L1/L2/L3)",
             0,
@@ -1524,9 +1521,13 @@ GROUP BY 1 ORDER BY 1
             description="Активная мощность по фазам L1/L2/L3.",
         )
     )
+    controls["options"]["content"] += (
+        f" · [Мощность по фазам](/grafana/d/cottage-energy/?viewPanel={len(panels)}"
+        "&from=${__from}&to=${__to})"
+    )
     y += 8
 
-    details.append(
+    panels.append(
         timeseries(
             "Urms L1/L2/L3",
             0,
@@ -1549,7 +1550,7 @@ GROUP BY 1 ORDER BY 1
             description="Действующее напряжение по фазам, В. Норма ~230 В.",
         )
     )
-    details.append(
+    panels.append(
         timeseries(
             "Irms L1/L2/L3",
             12,
@@ -1572,7 +1573,18 @@ GROUP BY 1 ORDER BY 1
             description="Действующий ток по фазам, А.",
         )
     )
-    panels.append(diagnostics)
+    for x, (title, ga) in enumerate((
+        ("Часовой регистр", "32/1/57"),
+        ("Суточный регистр", "32/1/58"),
+        ("Total AP energy", "32/1/39"),
+    )):
+        panels.append(stat(
+            title, x * 8, y + 7, 8, 3,
+            f"""SELECT cs.ts AS time, {CS_NUM} AS value
+FROM current_state cs WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'""",
+            unit="suffix: кВт·ч", decimals=2, graph_mode="none", color_mode="none",
+            description=f"Последнее значение технического регистра {ga}, кВт·ч.",
+        ))
 
     result = dashboard(
         "Cottage — Electricity", "cottage-energy", panels, ["cottage", "energy", "electricity"],

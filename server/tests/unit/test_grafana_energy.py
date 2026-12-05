@@ -252,3 +252,17 @@ SELECT to_char(time,'HH24:MI'), round(value::numeric,2), metric FROM ({hourly}) 
         "00:00|9.00|Расход", "01:00|1.50|По средней мощности LM",
         "02:00|7.00|Расход", "03:00|1.50|По средней мощности LM",
     ]
+
+
+def test_technical_panels_visible_on_open():
+    panels = load_generator().energy()["panels"]
+    section = next(p for p in panels if p["type"] == "row" and "по фазам" in p["title"])
+    assert not section["collapsed"]
+    by_title = {p["title"]: p for p in panels[panels.index(section) + 1:]}
+    expected = {"Мощность по фазам (P L1/L2/L3)", "Urms L1/L2/L3", "Irms L1/L2/L3",
+                "Активная P", "Реактивная Q", "Полная S", "Коэффициент PF", "Частота",
+                "Total P", "Часовой регистр", "Суточный регистр", "Total AP energy"}
+    assert expected <= by_title.keys()
+    phase = by_title["Мощность по фазам (P L1/L2/L3)"]
+    controls = next(p for p in panels if p["type"] == "text")
+    assert f"viewPanel={phase['id']}&from=${{__from}}&to=${{__to}}" in controls["options"]["content"]
