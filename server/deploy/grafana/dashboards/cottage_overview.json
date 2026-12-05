@@ -16,6 +16,67 @@
     "from": "now-24h",
     "to": "now"
   },
+  "templating": {
+    "list": [
+      {
+        "name": "tariff1",
+        "label": "Тариф 1 (≤3900 кВт·ч)",
+        "type": "textbox",
+        "query": "7.46",
+        "current": {
+          "selected": false,
+          "text": "7.46",
+          "value": "7.46"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "7.46",
+            "value": "7.46"
+          }
+        ],
+        "hide": 0
+      },
+      {
+        "name": "tariff2",
+        "label": "Тариф 2 (3901–6000)",
+        "type": "textbox",
+        "query": "8.04",
+        "current": {
+          "selected": false,
+          "text": "8.04",
+          "value": "8.04"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "8.04",
+            "value": "8.04"
+          }
+        ],
+        "hide": 0
+      },
+      {
+        "name": "tariff3",
+        "label": "Тариф 3 (>6000)",
+        "type": "textbox",
+        "query": "10.86",
+        "current": {
+          "selected": false,
+          "text": "10.86",
+          "value": "10.86"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "10.86",
+            "value": "10.86"
+          }
+        ],
+        "hide": 0
+      }
+    ]
+  },
   "annotations": {
     "list": []
   },
@@ -550,7 +611,7 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= (date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow')\n    AND e.ts < now()\n)\nSELECT now() AS time, round(((coalesce(sum(s.val - s.prev_v), 0) * 7.46))::numeric, 2) AS value\nFROM s\nWHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'"
+          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= (date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow')\n), d AS (\n  SELECT (s.ts AT TIME ZONE 'Europe/Moscow')::date AS day,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n), p AS (\n  SELECT day, kwh, date_trunc('month', day) AS mon,\n         coalesce(sum(kwh) OVER (PARTITION BY date_trunc('month', day) ORDER BY day\n                  ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prev\n  FROM d\n)\nSELECT now() AS time, round((LEAST((p.prev + p.kwh), 3900)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.29::numeric ELSE ($tariff1::numeric) END) + GREATEST(LEAST((p.prev + p.kwh), 6000) - 3900, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.67::numeric ELSE ($tariff2::numeric) END) + GREATEST((p.prev + p.kwh) - 6000, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.77::numeric ELSE ($tariff3::numeric) END)) - (LEAST(p.prev, 3900)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.29::numeric ELSE ($tariff1::numeric) END) + GREATEST(LEAST(p.prev, 6000) - 3900, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.67::numeric ELSE ($tariff2::numeric) END) + GREATEST(p.prev - 6000, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.77::numeric ELSE ($tariff3::numeric) END)), 0) AS value\nFROM p\nWHERE p.day = (now() AT TIME ZONE 'Europe/Moscow')::date"
         }
       ],
       "fieldConfig": {
@@ -559,7 +620,8 @@
           "color": {
             "mode": "thresholds"
           },
-          "unit": "currencyRUB"
+          "unit": "currencyRUB",
+          "noValue": "нет данных"
         }
       },
       "options": {
@@ -572,7 +634,7 @@
         "graphMode": "area",
         "textMode": "auto"
       },
-      "description": "Сегодняшний расход × тариф 7.46 ₽/кВт·ч (сельский, Московская область, одноставочный)."
+      "description": "Сегодняшний расход × тариф $tariff ₽/кВт·ч (сельский, Московская область, одноставочный). Тариф меняется в переменной сверху."
     },
     {
       "id": 13,
@@ -602,7 +664,8 @@
           "color": {
             "mode": "thresholds"
           },
-          "unit": "suffix:kWh"
+          "unit": "suffix:kWh",
+          "noValue": "нет данных"
         }
       },
       "options": {
@@ -645,7 +708,8 @@
           "color": {
             "mode": "thresholds"
           },
-          "unit": "suffix:kWh"
+          "unit": "suffix:kWh",
+          "noValue": "нет данных"
         }
       },
       "options": {
@@ -689,6 +753,7 @@
             "mode": "thresholds"
           },
           "unit": "percent",
+          "noValue": "нет данных",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -747,7 +812,8 @@
           "decimals": 0,
           "color": {
             "mode": "thresholds"
-          }
+          },
+          "noValue": "нет данных"
         }
       },
       "options": {

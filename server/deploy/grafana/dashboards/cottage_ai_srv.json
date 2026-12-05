@@ -17,6 +17,9 @@
     "from": "now-24h",
     "to": "now"
   },
+  "templating": {
+    "list": []
+  },
   "annotations": {
     "list": []
   },

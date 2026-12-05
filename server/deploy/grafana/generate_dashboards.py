@@ -19,7 +19,15 @@ CS_JOIN = "replace(cs.ga, '-', '/')"
 # II полугодие 2026 (с 01.07.2026): 7.46 ₽/кВт·ч — 1-й диапазон (до 3900 кВт·ч/мес),
 # 8.04 — 2-й (3900–6000), 10.86 — 3-й. Распоряжение Комитета по ценам и тарифам МО
 # № 396-Р от 29.12.2025. Если регион/категория другие — менять здесь одно число.
-TARIFF_RUB_KWH = 7.46
+# Сельский тариф, Московская область, II полугодие 2026 (с 01.07.2026):
+# диапазоны потребления за месяц. Учитываются прогрессивно.
+TARIFF_RUB_KWH = 7.46   # 1-й: до 3900 кВт·ч
+TARIFF_RUB_KWH_2 = 8.04  # 2-й: 3901–6000
+TARIFF_RUB_KWH_3 = 10.86  # 3-й: свыше 6000
+TIER1_MAX_KWH = 3900
+TIER2_MAX_KWH = 6000
+# I полугодие 2026 (до 01.07.2026) — для исторических месяцев на графике.
+TARIFF_H1 = (6.29, 6.67, 6.77)
 
 # Порог для gauge мощности дома: зелёный до 4 кВт, жёлтый до 7, красный выше.
 POWER_THRESHOLDS = {
@@ -336,6 +344,7 @@ def bars(
     stacking="none",
     bar_width=0.8,
     time_from=None,
+    time_to=None,
 ):
     """Bar chart on a time axis — one bar per bucket, no smoothing.
 
@@ -360,9 +369,61 @@ def bars(
     custom.pop("insertNulls", None)
     p["options"]["tooltip"] = {"mode": "multi", "sort": "none"}
     if time_from:
-        # Panel-level range override: daily bars need 30 days although the
-        # dashboard default is 24h.
+        # Panel-level range override (e.g. hourly stays 24h while the dashboard
+        # default is 30d; monthly needs a year).
         p["timeFrom"] = time_from
+    if time_to:
+        # "Сегодня vs вчера" needs the full day: future hours carry yesterday's bars.
+        p["timeTo"] = time_to
+    return p
+
+
+def grouped_bars(
+    title,
+    x,
+    y,
+    w,
+    h,
+    sql,
+    unit=None,
+    description=None,
+    time_from=None,
+    time_to=None,
+):
+    """Bars side by side per x value (Bar chart panel).
+
+    The time-series panel draws several bar series on top of each other; the
+    barchart panel is the one that groups them ("Categorical charts with group
+    support"). xField is omitted: barchart picks the first time field.
+    """
+    p = panel_common(title, "barchart", x, y, w, h)
+    p["targets"] = [sql_target("A", sql)]
+    defaults: dict = {
+        "custom": {"fillOpacity": 85, "lineWidth": 1, "gradientMode": "none"},
+    }
+    if unit:
+        defaults["unit"] = unit
+    p["fieldConfig"] = {"defaults": defaults, "overrides": []}
+    p["options"] = {
+        "orientation": "vertical",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.9,
+        "barRadius": 0,
+        "fullHighlight": False,
+        "showValue": "never",
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0,
+        "xTickLabelMaxLength": 0,
+        "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom"},
+        "tooltip": {"mode": "multi", "sort": "none"},
+    }
+    if time_from:
+        p["timeFrom"] = time_from
+    if time_to:
+        p["timeTo"] = time_to
+    if description:
+        p["description"] = description
     return p
 
 
@@ -777,7 +838,29 @@ def row(title, y):
     }
 
 
-def dashboard(title: str, uid: str, panels: list, tags: list[str], refresh="30s"):
+def textbox_var(name: str, value: str, label: str) -> dict:
+    """Dashboard textbox variable (e.g. tariff) — changeable without redeploy."""
+    v = str(value)
+    return {
+        "name": name,
+        "label": label,
+        "type": "textbox",
+        "query": v,
+        "current": {"selected": False, "text": v, "value": v},
+        "options": [{"selected": True, "text": v, "value": v}],
+        "hide": 0,
+    }
+
+
+def dashboard(
+    title: str,
+    uid: str,
+    panels: list,
+    tags: list[str],
+    refresh="30s",
+    time_from="now-24h",
+    variables: list | None = None,
+):
     # Default auto-refresh 30s (instant tiles + most graphs). Batteries / LM Load use 1m.
     for i, p in enumerate(panels, start=1):
         p["id"] = i
@@ -792,22 +875,76 @@ def dashboard(title: str, uid: str, panels: list, tags: list[str], refresh="30s"
         "editable": True,
         "graphTooltip": 1,
         "refresh": refresh,
-        "time": {"from": "now-24h", "to": "now"},
+        "time": {"from": time_from, "to": "now"},
+        "templating": {"list": variables or []},
         "annotations": {"list": []},
         "links": DASH_LINKS,
         "panels": panels,
     }
 
 
-def _energy_kwh_sql(start_expr: str, end_expr: str = "now()", multiplier: float | None = None) -> str:
+def _tiered_cost_sql(kwh_expr: str, month_expr: str | None = None) -> str:
+    """Progressive monthly tariff: 7.46 up to 3900 kWh, 8.04 up to 6000, 10.86 above.
+
+    With month_expr, months before 01.07.2026 use the H1 prices (6.29/6.67/6.77).
+    """
+    def price(idx: int, name: str) -> str:
+        if month_expr is None:
+            return f"(${name}::numeric)"
+        return (
+            f"(CASE WHEN {month_expr} < timestamp '2026-07-01' "
+            f"THEN {TARIFF_H1[idx]}::numeric ELSE (${name}::numeric) END)"
+        )
+
+    p1, p2, p3 = price(0, "tariff1"), price(1, "tariff2"), price(2, "tariff3")
+    return (
+        f"(LEAST({kwh_expr}, {TIER1_MAX_KWH})::numeric * {p1}"
+        f" + GREATEST(LEAST({kwh_expr}, {TIER2_MAX_KWH}) - {TIER1_MAX_KWH}, 0)::numeric * {p2}"
+        f" + GREATEST({kwh_expr} - {TIER2_MAX_KWH}, 0)::numeric * {p3})"
+    )
+
+
+def _today_cost_sql() -> str:
+    """Progressive cost of today's kWh: month-to-date prefix + today's delta."""
+    f_now = _tiered_cost_sql("(p.prev + p.kwh)", "p.mon")
+    f_prev = _tiered_cost_sql("p.prev", "p.mon")
+    return f"""
+WITH s AS (
+  SELECT e.ts,
+         {NUM} AS val,
+         lag({NUM}) OVER (ORDER BY e.ts) AS prev_v,
+         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts
+  FROM events e
+  WHERE e.house_id = 'house' AND e.ga = '32/1/59'
+    AND e.ts >= (date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow')
+), d AS (
+  SELECT (s.ts AT TIME ZONE 'Europe/Moscow')::date AS day,
+         sum(s.val - s.prev_v) AS kwh
+  FROM s
+  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'
+  GROUP BY 1
+), p AS (
+  SELECT day, kwh, date_trunc('month', day) AS mon,
+         coalesce(sum(kwh) OVER (PARTITION BY date_trunc('month', day) ORDER BY day
+                  ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prev
+  FROM d
+)
+SELECT now() AS time, round({f_now} - {f_prev}, 0) AS value
+FROM p
+WHERE p.day = (now() AT TIME ZONE 'Europe/Moscow')::date
+""".strip()
+
+
+
+def _energy_kwh_sql(start_expr: str, end_expr: str = "now()", multiplier_sql: str | None = None) -> str:
     """kWh between two timestamps as deltas of the cumulative meter 32/1/59.
 
     The per-day register 32/1/58 arrives once a day (1 point / 48 h) and cannot be
     used for arithmetic; the cumulative total is sampled every ~2 min.
     """
     value = "coalesce(sum(s.val - s.prev_v), 0)"
-    if multiplier is not None:
-        value = f"({value} * {multiplier})"
+    if multiplier_sql is not None:
+        value = f"({value} * {multiplier_sql})"
     return f"""
 WITH s AS (
   SELECT e.ts,
@@ -1016,12 +1153,14 @@ ORDER BY 1
             y,
             4,
             4,
-            _energy_kwh_sql(day_start, multiplier=TARIFF_RUB_KWH),
+            _today_cost_sql(),
             unit="currencyRUB",
             decimals=0,
+            no_value="нет данных",
             description=(
-                f"Сегодняшний расход × тариф {TARIFF_RUB_KWH:.2f} ₽/кВт·ч "
-                "(сельский, Московская область, одноставочный)."
+                "Сегодняшний расход × тариф $tariff ₽/кВт·ч "
+                "(сельский, Московская область, одноставочный). "
+                "Тариф меняется в переменной сверху."
             ),
         )
     )
@@ -1035,6 +1174,7 @@ ORDER BY 1
             _energy_kwh_sql(day_start),
             unit="suffix:kWh",
             decimals=2,
+            no_value="нет данных",
             description="Расход с 00:00 МСК по дельтам счётчика 32/1/59.",
         )
     )
@@ -1048,6 +1188,7 @@ ORDER BY 1
             _energy_kwh_sql(yday_start, "now() - interval '1 day'"),
             unit="suffix:kWh",
             decimals=2,
+            no_value="нет данных",
             description="Расход вчера за тот же интервал, что прошёл с 00:00 сегодня (МСК).",
         )
     )
@@ -1060,6 +1201,7 @@ ORDER BY 1
         _energy_delta_pct_sql(day_start, yday_start),
         unit="percent",
         decimals=1,
+        no_value="нет данных",
         description="Расход сегодня против вчера за тот же интервал, %. Отрицательное — экономнее.",
     )
     delta_pct["fieldConfig"]["defaults"]["thresholds"] = {
@@ -1086,6 +1228,7 @@ WHERE cs.house_id = 'house'
   AND lower(cs.value #>> '{}') IN ('true','t','1')
 """.strip(),
             decimals=0,
+            no_value="нет данных",
             description="Сколько статусов света 1/2/* сейчас в положении ON.",
         )
     )
@@ -1183,7 +1326,54 @@ ORDER BY room
         "cottage-overview",
         panels,
         ["cottage", "overview"],
+        variables=[
+            textbox_var("tariff1", f"{TARIFF_RUB_KWH:.2f}", "Тариф 1 (≤3900 кВт·ч)"),
+            textbox_var("tariff2", f"{TARIFF_RUB_KWH_2:.2f}", "Тариф 2 (3901–6000)"),
+            textbox_var("tariff3", f"{TARIFF_RUB_KWH_3:.2f}", "Тариф 3 (>6000)"),
+        ],
     )
+
+
+def _monthly_energy_sql(kind: str) -> str:
+    """Monthly kWh / cost / effective price for the last 12 MSK months.
+
+    generate_series keeps months without data on the axis: NULL (no bar) instead
+    of a fake zero. Until 01.07.2026 the rural tariff was 6.29 ₽/кВт·ч.
+    """
+    cte = f"""
+WITH months AS (
+  SELECT generate_series(
+    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months',
+    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow'),
+    interval '1 month'
+  ) AS mon
+), s AS (
+  SELECT e.ts,
+         {NUM} AS val,
+         lag({NUM}) OVER (ORDER BY e.ts) AS prev_v,
+         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts
+  FROM events e
+  WHERE e.house_id = 'house' AND e.ga = '32/1/59'
+    AND e.ts >= ((date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months') AT TIME ZONE 'Europe/Moscow')
+), m AS (
+  SELECT date_trunc('month', s.ts AT TIME ZONE 'Europe/Moscow') AS mon,
+         sum(s.val - s.prev_v) AS kwh
+  FROM s
+  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'
+  GROUP BY 1
+)
+"""
+    cost = _tiered_cost_sql("m.kwh", "months.mon")
+    if kind == "energy":
+        value = 'round(m.kwh::numeric, 1) AS "кВт·ч"'
+    elif kind == "cost":
+        value = f'round({cost}, 0) AS "₽"'
+    else:
+        value = f'round({cost} / nullif(m.kwh::numeric, 0), 2) AS "₽/кВт·ч"'
+    return f"""{cte}
+SELECT (months.mon AT TIME ZONE 'Europe/Moscow') AS time, {value}
+FROM months LEFT JOIN m USING (mon)
+ORDER BY 1""".strip()
 
 
 def energy():
@@ -1408,6 +1598,7 @@ WHERE s.prev_v IS NOT NULL
   AND s.ts - s.prev_ts <= interval '2 hours'
 GROUP BY 1 ORDER BY 1
 """.strip(),
+            time_from="24h",
             unit="suffix:kWh",
             description="Расход за каждый час, кВт·ч — дельта кумулятивного счётчика 32/1/59. "
             "Разрывы длиннее 2 ч (контроллер был offline) не превращаются в ложный всплеск.",
@@ -1438,13 +1629,13 @@ WHERE s.prev_v IS NOT NULL
 GROUP BY 1 ORDER BY 1
 """.strip(),
             unit="suffix:kWh",
-            description="Суточный расход, кВт·ч. Сутки считаются по московскому времени.",
-            time_from="30d",
+            description="Суточный расход, кВт·ч. Сутки по московскому времени; период — из календаря сверху.",
+
         )
     )
     y += 9
     panels.append(
-        bars(
+        grouped_bars(
             "Сегодня vs вчера по часам",
             0,
             y,
@@ -1475,14 +1666,20 @@ FROM h
 GROUP BY 1 ORDER BY 1
 """.strip(),
             unit="suffix:kWh",
-            description="Сгруппированные столбики: час сегодняшнего дня рядом с тем же часом вчера.",
+            description=(
+                "Сгруппированные столбики: час сегодня рядом с тем же часом вчера. "
+                "Ось — все 24 часа: у часов, которых сегодня ещё не было, видна вчерашняя колонка."
+            ),
             time_from="today",
+            time_to="now+1d/d",
         )
     )
     y += 9
 
     panels.append(row("Деньги", y))
     y += 1
+    cost_today = _tiered_cost_sql("(p.prev + p.kwh)", "p.mon")
+    cost_prev = _tiered_cost_sql("p.prev", "p.mon")
     panels.append(
         bars(
             "Стоимость по дням, ₽",
@@ -1499,28 +1696,83 @@ WITH s AS (
   FROM events e
   WHERE e.house_id = 'house' AND e.ga = '32/1/59'
     AND $__timeFilter(e.ts)
+), d AS (
+  SELECT (s.ts AT TIME ZONE 'Europe/Moscow')::date AS day,
+         sum(s.val - s.prev_v) AS kwh
+  FROM s
+  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'
+  GROUP BY 1
+), p AS (
+  SELECT day, kwh, date_trunc('month', day) AS mon,
+         coalesce(sum(kwh) OVER (PARTITION BY date_trunc('month', day) ORDER BY day
+                  ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prev
+  FROM d
 )
-SELECT (date_trunc('day', s.ts AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow') AS time,
-       sum(s.val - s.prev_v) * {TARIFF_RUB_KWH} AS "₽"
-FROM s
-WHERE s.prev_v IS NOT NULL
-  AND s.ts - s.prev_ts <= interval '2 hours'
-GROUP BY 1 ORDER BY 1
+SELECT (p.day::timestamp AT TIME ZONE 'Europe/Moscow') AS time,
+       round({cost_today} - {cost_prev}, 0) AS "₽"
+FROM p
+ORDER BY 1
 """.strip(),
             unit="currencyRUB",
             description=(
-                f"Суточный расход × тариф {TARIFF_RUB_KWH:.2f} ₽/кВт·ч "
-                "(сельский, Московская область, одноставочный, 1-й диапазон)."
+                "Стоимость суток прогрессивно по диапазонам месяца: "
+                "7.46 / 8.04 / 10.86 ₽/кВт·ч. Период — из календаря сверху."
             ),
-            time_from="30d",
         )
     )
+
+    y += 9
+
+    panels.append(row("По месяцам", y))
+    y += 1
+    monthly = [
+        (
+            "Энергия по месяцам",
+            "energy",
+            "suffix:kWh",
+            "Расход по месяцам (МСК) за 12 месяцев. Пустой столбик = данных за месяц нет.",
+        ),
+        (
+            "Стоимость по месяцам",
+            "cost",
+            "currencyRUB",
+            "Стоимость по месяцам прогрессивно: 7.46 / 8.04 / 10.86 ₽/кВт·ч "
+            "(до 01.07.2026 — 6.29 / 6.67 / 6.77). Пустой столбик = нет данных.",
+        ),
+        (
+            "Средняя цена, ₽/кВт·ч",
+            "price",
+            "currencyRUB",
+            "Фактическая средняя цена = стоимость / кВт·ч. "
+            "При неизменном тарифе совпадает с ним; ниже/выше — если тариф менялся.",
+        ),
+    ]
+    for i, (title, kind, unit, desc) in enumerate(monthly):
+        panels.append(
+            bars(
+                title,
+                i * 8,
+                y,
+                8,
+                10,
+                _monthly_energy_sql(kind),
+                unit=unit,
+                description=desc,
+                time_from="1y",
+            )
+        )
 
     return dashboard(
         "Cottage — Electricity",
         "cottage-energy",
         panels,
         ["cottage", "energy", "electricity"],
+        time_from="now-30d",
+        variables=[
+            textbox_var("tariff1", f"{TARIFF_RUB_KWH:.2f}", "Тариф 1 (≤3900 кВт·ч)"),
+            textbox_var("tariff2", f"{TARIFF_RUB_KWH_2:.2f}", "Тариф 2 (3901–6000)"),
+            textbox_var("tariff3", f"{TARIFF_RUB_KWH_3:.2f}", "Тариф 3 (>6000)"),
+        ],
     )
 
 
@@ -2026,6 +2278,7 @@ def lm_load():
     panels.append(row("Сейчас (loadavg LM)", y))
     y += 1
 
+    # Все три — одинаковые gauge: раньше load15 был gauge, а 1/5 текстом (разнобой).
     for i, (title, ga, desc) in enumerate(
         [
             ("load1", "34/1/6", "Средняя загрузка за 1 мин (GA 34/1/6)."),
@@ -2033,40 +2286,21 @@ def lm_load():
             ("load15", "34/1/8", "Средняя загрузка за 15 мин (GA 34/1/8). Алерт при >2.0."),
         ]
     ):
-        if ga == "34/1/8":
-            # load15 — единственный, по которому есть алерт: gauge нагляднее цифры.
-            panels.append(
-                gauge(
-                    title,
-                    i * 4,
-                    y,
-                    4,
-                    4,
-                    _load_latest_sql(ga),
-                    decimals=2,
-                    min_value=0,
-                    max_value=3,
-                    thresholds=LOAD_THRESHOLDS,
-                    description=desc,
-                )
+        panels.append(
+            gauge(
+                title,
+                i * 4,
+                y,
+                4,
+                4,
+                _load_latest_sql(ga),
+                decimals=2,
+                min_value=0,
+                max_value=3,
+                thresholds=LOAD_THRESHOLDS,
+                description=desc,
             )
-            continue
-        p = stat(
-            title,
-            i * 4,
-            y,
-            4,
-            4,
-            _load_latest_sql(ga),
-            decimals=2,
-            description=desc,
-            color_mode="background",
-            graph_mode="none",
-            text_mode="value",
         )
-        p["fieldConfig"]["defaults"]["thresholds"] = LOAD_THRESHOLDS
-        p["fieldConfig"]["defaults"]["color"] = {"mode": "thresholds"}
-        panels.append(p)
 
     panels.append(
         table(

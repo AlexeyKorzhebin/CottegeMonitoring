@@ -17,6 +17,9 @@
     "from": "now-24h",
     "to": "now"
   },
+  "templating": {
+    "list": []
+  },
   "annotations": {
     "list": []
   },
@@ -121,7 +124,7 @@
     },
     {
       "id": 3,
-      "type": "stat",
+      "type": "gauge",
       "title": "load1",
       "datasource": {
         "type": "postgres",
@@ -144,6 +147,8 @@
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
+          "min": 0,
+          "max": 3,
           "color": {
             "mode": "thresholds"
           },
@@ -176,15 +181,15 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value"
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "orientation": "auto"
       },
       "description": "Средняя загрузка за 1 мин (GA 34/1/6)."
     },
     {
       "id": 4,
-      "type": "stat",
+      "type": "gauge",
       "title": "load5",
       "datasource": {
         "type": "postgres",
@@ -207,6 +212,8 @@
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
+          "min": 0,
+          "max": 3,
           "color": {
             "mode": "thresholds"
           },
@@ -239,9 +246,9 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value"
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "orientation": "auto"
       },
       "description": "Средняя загрузка за 5 мин (GA 34/1/7)."
     },
