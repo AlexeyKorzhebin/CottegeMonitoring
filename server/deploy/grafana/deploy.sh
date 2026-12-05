@@ -11,7 +11,6 @@ echo "== ensure remote staging dir =="
 ssh elion 'mkdir -p /tmp/cottage-grafana-dashboards'
 scp "$ROOT"/dashboards/cottage_*.json \
   "$ROOT/../../alembic/sql/energy_monthly_uncached.sql" \
-  "$ROOT"/../systemd/cottage-energy-monthly.{service,timer} \
   "$ROOT/provisioning/dashboards/cottage_dashboards.yaml" \
   "$ROOT"/icons/light-on-128.png \
   "$ROOT"/icons/light-off-128.png \
@@ -24,7 +23,7 @@ ssh elion 'bash -s' <<'REMOTE'
 set -euo pipefail
 
 echo "== synchronize monthly calculation with dashboard tariffs =="
-# Migration 011 installs the cache and its job. Keep later changes to the
+# Migrations 011 and 012 install the cache and its scheduled job. Keep later changes to the
 # dashboard calculation and the saved totals in sync in the same transaction.
 sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d cottage_monitoring <<'SQL'
 BEGIN;
@@ -41,9 +40,25 @@ COMMIT;
 SET ROLE cottage;
 CALL public.energy_monthly_sync();
 SQL
-sudo install -m 644 /tmp/cottage-grafana-dashboards/cottage-energy-monthly.{service,timer} /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now cottage-energy-monthly.timer
+# Retire the legacy timer only after the database scheduler has taken over.
+if [[ -f /etc/systemd/system/cottage-energy-monthly.timer ]]; then
+  ready=$(sudo -u postgres psql -XAt -v ON_ERROR_STOP=1 -d cottage_monitoring <<'SQL'
+SELECT EXISTS (
+    SELECT FROM timescaledb_information.jobs j
+    JOIN timescaledb_information.job_stats s USING (job_id)
+    WHERE j.proc_schema = 'public' AND j.proc_name = 'energy_monthly_refresh_job'
+      AND j.scheduled AND s.last_run_status = 'Success'
+);
+SQL
+)
+  if [[ "$ready" == "t" ]]; then
+    sudo systemctl disable --now cottage-energy-monthly.timer
+    sudo rm -f /etc/systemd/system/cottage-energy-monthly.{service,timer}
+    sudo systemctl daemon-reload
+  else
+    echo "Legacy timer is still active pending a successful TimescaleDB run (migration 012)." >&2
+  fi
+fi
 
 echo "== ensure Business Charts plugin version =="
 PLUGIN_VERSION=$(sudo python3 -c 'import json; print(json.load(open("/var/lib/grafana/plugins/volkovlabs-echarts-panel/plugin.json"))["info"]["version"])' 2>/dev/null || true)

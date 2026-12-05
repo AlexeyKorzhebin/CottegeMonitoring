@@ -1,8 +1,0 @@
-[Unit]
-Description=Refresh closed electricity months
-After=postgresql.service
-
-[Service]
-Type=oneshot
-User=postgres
-ExecStart=/usr/bin/psql -X -v ON_ERROR_STOP=1 -d cottage_monitoring -c "SET ROLE cottage" -c "CALL public.energy_monthly_sync()"

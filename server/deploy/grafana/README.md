@@ -89,8 +89,8 @@ Kept the curated / high-signal set; dropped raw meter internals and unused stubs
 `32/1/59` и `32/1/58`, в момент записи событий. Эти значения остаются в БД
 после удаления старых разделов `events` по политике хранения.
 
-`deploy.sh` заполняет историю и включает `cottage-energy-monthly.timer`.
-Каждые пять минут таймер вызывает `CALL public.energy_monthly_sync()`.
+Миграция Alembic `012` регистрирует в TimescaleDB задание `energy_monthly_refresh_job`.
+Каждые пять минут оно вызывает `CALL public.energy_monthly_sync()`.
 При первом запуске процедура копирует доступную историю. Затем она закрывает
 новые месяцы и обновляет итоги, затронутые добавлением, исправлением или
 удалением показаний. Для записей у полуночи учитывается соседний месяц.
@@ -99,8 +99,8 @@ Kept the curated / high-signal set; dropped raw meter internals and unused stubs
 
 После изменения ставок или формулы обычный `deploy.sh` обновляет
 SQL-функцию и пересчитывает сохранённые значения. Расписание видно в
-`systemctl list-timers cottage-energy-monthly.timer`, результат последнего
-запуска — в `journalctl -u cottage-energy-monthly.service`.
+`timescaledb_information.jobs` для `proc_name = 'energy_monthly_refresh_job'`.
+Результат последнего запуска доступен в `timescaledb_information.job_stats` по тому же `job_id`.
 
 ## Cursor / MCP access (elion)
 

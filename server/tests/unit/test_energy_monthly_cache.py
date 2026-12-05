@@ -18,8 +18,6 @@ def test_monthly_migration_sources_ship_with_alembic():
                  "energy_monthly_cache.sql"):
         assert (SQL_DIR / name).is_file()
     source = (SQL_DIR / "energy_monthly_cache.sql").read_text()
-    timer = SQL_DIR.parents[1] / "deploy/systemd/cottage-energy-monthly.timer"
-    assert "OnCalendar=*:0/5" in timer.read_text()
     assert "FOR UPDATE" in source
     assert "pg_try_advisory_xact_lock" in source
     assert "backfilled_at" in source
@@ -34,8 +32,13 @@ BEGIN;
 INSERT INTO events(house_id,ts,ga,type,value,raw_json) VALUES
  ('qa-monthly-cache','2026-09-01 00:00+03','32/1/59','knx.groupwrite','1000','{}'),
  ('qa-monthly-cache','2026-09-30 23:55+03','32/1/59','knx.groupwrite','3000','{}');
-SELECT energy_monthly_refresh();
+CALL public.energy_monthly_refresh_job(NULL, NULL);
 DO $$ BEGIN
+ IF (SELECT count(*) FROM timescaledb_information.jobs WHERE proc_schema='public'
+     AND proc_name='energy_monthly_refresh_job' AND scheduled
+     AND schedule_interval=interval '5 minutes') <> 1 THEN
+   RAISE EXCEPTION 'expected one scheduled monthly refresh job';
+ END IF;
  IF NOT EXISTS (SELECT FROM energy_monthly_cache WHERE house_id='qa-monthly-cache'
    AND month='2026-09-01' AND month_kwh=2000 AND NOT dirty) THEN
    RAISE EXCEPTION 'closed month was not refreshed';
