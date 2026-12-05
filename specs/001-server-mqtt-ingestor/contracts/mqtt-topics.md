@@ -44,6 +44,7 @@ Dev-данные создаются тестовыми клиентами с п�
 
 | Pattern | QoS | Retain | Purpose |
 |---------|-----|--------|---------|
+| `{prefix}cm/+/+/v1/history/batch` | 1 | no | Доставка сохранённых событий из журнала LM |
 | `{prefix}cm/+/+/v1/events` | 0/1 | no | Журнал событий (одиночные) |
 | `{prefix}cm/+/+/v1/events/batch` | 0/1 | no | Пакет событий (один send) |
 | `{prefix}cm/+/+/v1/state/ga/+` | 1 | yes | Последнее состояние объектов (одиночные) |
@@ -61,6 +62,7 @@ Wildcard subscription: `{prefix}cm/+/+/v1/#`
 
 | Topic | QoS | Retain | Purpose |
 |-------|-----|--------|---------|
+| `{prefix}cm/<house_id>/<device_id>/v1/history/ack` | 1 | no | Запись подтверждённой пачки в БД завершена |
 | `{prefix}cm/<house_id>/<device_id>/v1/cmd` | 1 | no | Команды управления |
 | `{prefix}cm/<house_id>/<device_id>/v1/rpc/req/<client_id>` | 0/1 | no | RPC запросы |
 
@@ -77,6 +79,7 @@ Topic parser сначала отбрасывает `MQTT_TOPIC_PREFIX` (если
 
 | rest | Message Type | Handler |
 |------|-------------|---------|
+| `history/batch` | HISTORY_BATCH | delivery_service.handle_history_batch() |
 | `events` | EVENT | event_service.handle() |
 | `events/batch` | EVENT_BATCH | event_service.handle_batch() |
 | `state/ga/<ga>` | STATE | state_service.handle() |
@@ -91,6 +94,19 @@ Topic parser сначала отбрасывает `MQTT_TOPIC_PREFIX` (если
 ---
 
 ## Message Schemas
+
+### Подтверждаемая история
+
+Клиент отправляет в `history/batch` поля `stream_id`, `batch_id` и массив
+`events`. В каждом событии есть исходное время `ts` и строка `event_id`
+с последовательным номером начиная с 1. Нумерация общая для адресов KNX
+данного контроллера. Повторное подключение и перезапуск сохраняют `stream_id`.
+
+Сервер в одной транзакции сохраняет события, актуальные состояния и последний
+принятый номер потока. После commit он возвращает в `history/ack` те же
+`stream_id` и `batch_id`. Повтор уже записанной пачки получает подтверждение.
+При пропуске номера сервер ждёт недостающих событий. Клиент хранит пачку до
+получения соответствующего подтверждения и повторяет отправку автоматически.
 
 ### EVENT (events)
 

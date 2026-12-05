@@ -306,3 +306,5 @@ fi
 
 echo "OK: cottage alerts deployed (house-stale + lm-load15-high)"
 REMOTE
+
+ssh elion 'sudo -n python3 -' < "$ROOT/deploy_event_freshness.py"

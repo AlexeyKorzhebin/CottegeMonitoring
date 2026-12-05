@@ -18,7 +18,7 @@ logger = structlog.get_logger(__name__)
 
 
 async def ensure_house(
-    house_id: str, *, session: AsyncSession | None = None
+    house_id: str, *, session: AsyncSession | None = None, touch_last_seen: bool = True
 ) -> House:
     """Auto-register house on first message; update last_seen on any message."""
     own_session = session is None
@@ -34,7 +34,8 @@ async def ensure_house(
             session.add(house)
             logger.info("house_auto_registered", house_id=house_id)
 
-        house.last_seen = datetime.now(UTC)
+        if touch_last_seen:
+            house.last_seen = datetime.now(UTC)
 
         if own_session:
             await session.commit()
@@ -46,7 +47,8 @@ async def ensure_house(
 
 
 async def ensure_device(
-    house_id: str, device_id: str, *, session: AsyncSession | None = None
+    house_id: str, device_id: str, *, session: AsyncSession | None = None,
+    touch_last_seen: bool = True,
 ) -> Device:
     """Auto-register device on first message; update last_seen."""
     own_session = session is None
@@ -67,7 +69,8 @@ async def ensure_device(
             session.add(device)
             logger.info("device_auto_registered", house_id=house_id, device_id=device_id)
 
-        device.last_seen = datetime.now(UTC)
+        if touch_last_seen:
+            device.last_seen = datetime.now(UTC)
 
         if own_session:
             await session.commit()

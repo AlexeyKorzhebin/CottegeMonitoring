@@ -7,8 +7,8 @@ def _src() -> str:
     return _DAEMON.read_text(encoding="utf-8")
 
 
-def test_version_114() -> None:
-    assert "1.1.4" in _src()
+def test_version_120() -> None:
+    assert "1.2.0" in _src()
 
 
 def test_listens_groupresponse_and_groupwrite() -> None:
@@ -42,3 +42,23 @@ def test_throttle_drop_is_counted() -> None:
     src = _src()
     assert "dropped_throttle" in src
     assert "dropped_nofind" in src
+
+
+def test_durable_history_runtime() -> None:
+    import shutil
+    import subprocess
+
+    import pytest
+
+    lua = shutil.which("lua") or shutil.which("luajit")
+    if lua is None:
+        pytest.skip("Lua interpreter is needed for the durable journal runtime tests")
+    result = subprocess.run(
+        [lua, "cm-client/tests/history.lua"],
+        cwd=_DAEMON.parents[2],
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

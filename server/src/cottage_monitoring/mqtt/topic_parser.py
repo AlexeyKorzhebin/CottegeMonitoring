@@ -11,6 +11,7 @@ from typing import Optional
 class MessageType(Enum):
     """Message type inferred from topic's rest segment."""
 
+    HISTORY_BATCH = "history_batch"
     EVENT = "event"
     EVENT_BATCH = "event_batch"
     STATE = "state"
@@ -61,6 +62,9 @@ def parse_topic(topic: str, prefix: str = "") -> ParsedTopic | None:
     house_id = parts[1]
     device_id = parts[2]
     rest = "/".join(parts[4:])
+
+    if rest == "history/batch":
+        return ParsedTopic(house_id, device_id, MessageType.HISTORY_BATCH, {})
 
     if rest == "events":
         return ParsedTopic(house_id=house_id, device_id=device_id, message_type=MessageType.EVENT, params={})

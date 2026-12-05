@@ -64,7 +64,8 @@ class TestParseTopic:
 
     def test_status_health_is_not_status(self):
         result = parse_topic("cm/house-01/lm-main/v1/status/health", prefix="")
-        assert result is None
+        assert result is not None
+        assert result.message_type == MessageType.HEALTH
 
     def test_cmd_ack_topic(self):
         result = parse_topic("cm/house-01/lm-main/v1/cmd/ack/req-123", prefix="")

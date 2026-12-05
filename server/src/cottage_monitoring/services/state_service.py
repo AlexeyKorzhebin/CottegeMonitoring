@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cottage_monitoring.db.session import async_session_factory
@@ -77,6 +77,7 @@ async def upsert_current_state(
     value: Any,
     datatype: int = 0,
     session: AsyncSession | None = None,
+    write_cache: bool = True,
 ) -> bool:
     """Upsert current_state. Returns True if applied, False if skipped (older ts)."""
     own_session = session is None
@@ -86,8 +87,13 @@ async def upsert_current_state(
     try:
         ga_key = storage_ga(ga)
         ts = datetime.fromtimestamp(float(ts_epoch or 0), tz=UTC)
-        now = datetime.now(UTC)
 
+        # Shared transaction lock prevents live state and replay from racing
+        # between the timestamp check and update across server processes.
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:house))"), {"house": house_id}
+        )
+        now = datetime.now(UTC)
         existing = await _find_existing_state(session, house_id, ga_key)
         if existing is not None and not should_apply_state(existing.ts, ts):
             logger.debug(
@@ -126,6 +132,9 @@ async def upsert_current_state(
 
         if own_session:
             await session.commit()
+
+        if not write_cache:
+            return True
 
         await _write_redis(
             house_id,

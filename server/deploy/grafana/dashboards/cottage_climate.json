@@ -139,6 +139,12 @@
           "rawQuery": true,
           "format": "time_series",
           "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/5/1') AS \"Улица\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/1') AS \"Серверная\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/4') AS \"Спальня 1эт\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/7') AS \"Гостиная\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/10') AS \"Ванная 1эт\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/13') AS \"Кухня\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/16') AS \"Кабинет\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/19') AS \"Тим\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/22') AS \"Настя\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/25') AS \"Холл 2эт\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/28') AS \"Холл 1эт\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/31') AS \"Ванная 2эт\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/34') AS \"Гостевая\"\nFROM events e\nWHERE e.house_id = 'house'\n  AND e.ga IN ('32/5/1', '33/1/1', '33/1/4', '33/1/7', '33/1/10', '33/1/13', '33/1/16', '33/1/19', '33/1/22', '33/1/25', '33/1/28', '33/1/31', '33/1/34')\n  AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH names(ga, metric) AS (VALUES ('32/5/1', 'Улица (архив LM, среднее)'), ('33/1/1', 'Серверная (архив LM, среднее)'), ('33/1/4', 'Спальня 1эт (архив LM, среднее)'), ('33/1/7', 'Гостиная (архив LM, среднее)'), ('33/1/10', 'Ванная 1эт (архив LM, среднее)'), ('33/1/13', 'Кухня (архив LM, среднее)'), ('33/1/16', 'Кабинет (архив LM, среднее)'), ('33/1/19', 'Тим (архив LM, среднее)'), ('33/1/22', 'Настя (архив LM, среднее)'), ('33/1/25', 'Холл 2эт (архив LM, среднее)'), ('33/1/28', 'Холл 1эт (архив LM, среднее)'), ('33/1/31', 'Ванная 2эт (архив LM, среднее)'), ('33/1/34', 'Гостевая (архив LM, среднее)')),\ncandidates AS MATERIALIZED (\n  SELECT a.*, names.metric FROM lm_trend_archive_samples a JOIN names ON names.ga = a.ga\n  WHERE a.house_id = 'house' AND a.aggregation = 'AVERAGE'\n    AND a.bucket_start < $__timeTo() AND a.bucket_end > $__timeFrom()\n),\nraw_overlap AS MATERIALIZED (\n  SELECT e.ga, e.ts FROM events e\n  WHERE e.house_id = 'house' AND e.ga IN (SELECT ga FROM names)\n    AND e.ts >= (SELECT min(bucket_start) FROM candidates)\n    AND e.ts < (SELECT max(bucket_end) FROM candidates)\n), samples AS (\n  SELECT greatest($__timeFrom(), least($__timeTo(),\n           a.bucket_start + (a.bucket_end - a.bucket_start) / 2)) AS ts,\n         a.value, a.metric\n  FROM candidates a\n  WHERE NOT EXISTS (\n      SELECT 1 FROM raw_overlap e WHERE e.ga = a.ga\n        AND e.ts >= a.bucket_start AND e.ts < a.bucket_end\n    )\n    AND NOT EXISTS (\n      SELECT 1 FROM lm_trend_archive_samples finer\n      WHERE finer.house_id = a.house_id AND finer.ga = a.ga\n        AND finer.aggregation = 'AVERAGE'\n        AND finer.bucket_start < a.bucket_end AND finer.bucket_end > a.bucket_start\n        AND (finer.resolution_seconds < a.resolution_seconds OR\n             (finer.resolution_seconds = a.resolution_seconds AND\n              (finer.trend_id, finer.bucket_start, finer.bucket_end) <\n              (a.trend_id, a.bucket_start, a.bucket_end)))\n    )\n)\nSELECT $__timeGroupAlias(ts, $__interval), avg(value) AS value, metric\nFROM samples GROUP BY 1, metric ORDER BY 1, metric"
         }
       ],
       "fieldConfig": {
@@ -163,7 +169,7 @@
           "sort": "none"
         }
       },
-      "description": "Все Zigbee-датчики воздуха 33/1/* + улица 32/5/1. Тамбура отдельного воздуха нет (только пол)."
+      "description": "Все Zigbee-датчики воздуха 33/1/* + улица 32/5/1. Тамбура отдельного воздуха нет (только пол). Архив LM — средние за интервалы, отдельно от событий."
     },
     {
       "id": 4,
@@ -197,6 +203,12 @@
           "rawQuery": true,
           "format": "time_series",
           "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '32/5/3') AS \"Улица\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/2') AS \"Серверная\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/5') AS \"Спальня 1эт\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/8') AS \"Гостиная\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/11') AS \"Ванная 1эт\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/14') AS \"Кухня\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/17') AS \"Кабинет\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/20') AS \"Тим\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/23') AS \"Настя\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/26') AS \"Холл 2эт\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/29') AS \"Холл 1эт\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/32') AS \"Ванная 2эт\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '33/1/35') AS \"Гостевая\"\nFROM events e\nWHERE e.house_id = 'house'\n  AND e.ga IN ('32/5/3', '33/1/2', '33/1/5', '33/1/8', '33/1/11', '33/1/14', '33/1/17', '33/1/20', '33/1/23', '33/1/26', '33/1/29', '33/1/32', '33/1/35')\n  AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH names(ga, metric) AS (VALUES ('32/5/3', 'Улица (архив LM, среднее)'), ('33/1/2', 'Серверная (архив LM, среднее)'), ('33/1/5', 'Спальня 1эт (архив LM, среднее)'), ('33/1/8', 'Гостиная (архив LM, среднее)'), ('33/1/11', 'Ванная 1эт (архив LM, среднее)'), ('33/1/14', 'Кухня (архив LM, среднее)'), ('33/1/17', 'Кабинет (архив LM, среднее)'), ('33/1/20', 'Тим (архив LM, среднее)'), ('33/1/23', 'Настя (архив LM, среднее)'), ('33/1/26', 'Холл 2эт (архив LM, среднее)'), ('33/1/29', 'Холл 1эт (архив LM, среднее)'), ('33/1/32', 'Ванная 2эт (архив LM, среднее)'), ('33/1/35', 'Гостевая (архив LM, среднее)')),\ncandidates AS MATERIALIZED (\n  SELECT a.*, names.metric FROM lm_trend_archive_samples a JOIN names ON names.ga = a.ga\n  WHERE a.house_id = 'house' AND a.aggregation = 'AVERAGE'\n    AND a.bucket_start < $__timeTo() AND a.bucket_end > $__timeFrom()\n),\nraw_overlap AS MATERIALIZED (\n  SELECT e.ga, e.ts FROM events e\n  WHERE e.house_id = 'house' AND e.ga IN (SELECT ga FROM names)\n    AND e.ts >= (SELECT min(bucket_start) FROM candidates)\n    AND e.ts < (SELECT max(bucket_end) FROM candidates)\n), samples AS (\n  SELECT greatest($__timeFrom(), least($__timeTo(),\n           a.bucket_start + (a.bucket_end - a.bucket_start) / 2)) AS ts,\n         a.value, a.metric\n  FROM candidates a\n  WHERE NOT EXISTS (\n      SELECT 1 FROM raw_overlap e WHERE e.ga = a.ga\n        AND e.ts >= a.bucket_start AND e.ts < a.bucket_end\n    )\n    AND NOT EXISTS (\n      SELECT 1 FROM lm_trend_archive_samples finer\n      WHERE finer.house_id = a.house_id AND finer.ga = a.ga\n        AND finer.aggregation = 'AVERAGE'\n        AND finer.bucket_start < a.bucket_end AND finer.bucket_end > a.bucket_start\n        AND (finer.resolution_seconds < a.resolution_seconds OR\n             (finer.resolution_seconds = a.resolution_seconds AND\n              (finer.trend_id, finer.bucket_start, finer.bucket_end) <\n              (a.trend_id, a.bucket_start, a.bucket_end)))\n    )\n)\nSELECT $__timeGroupAlias(ts, $__interval), avg(value) AS value, metric\nFROM samples GROUP BY 1, metric ORDER BY 1, metric"
         }
       ],
       "fieldConfig": {
@@ -221,7 +233,7 @@
           "sort": "none"
         }
       },
-      "description": "Все Zigbee humidity 33/1/* + улица 32/5/3."
+      "description": "Все Zigbee humidity 33/1/* + улица 32/5/3. Архив LM — средние за интервалы, отдельно от событий."
     },
     {
       "id": 6,
@@ -302,6 +314,12 @@
           "rawQuery": true,
           "format": "time_series",
           "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/2') AS \"Тамбур\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/3') AS \"Холл 1\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/4') AS \"Спальня\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/5') AS \"Гостиная 1\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/6') AS \"Гостиная 2\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/7') AS \"Кухня\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/8') AS \"Ванная 1\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/10') AS \"Холл 2\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/11') AS \"Гостевая\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/12') AS \"Настя\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/13') AS \"Тим\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/14') AS \"Ванная 2\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '1/3/15') AS \"Кабинет\"\nFROM events e\nWHERE e.house_id = 'house'\n  AND e.ga IN ('1/3/2', '1/3/3', '1/3/4', '1/3/5', '1/3/6', '1/3/7', '1/3/8', '1/3/10', '1/3/11', '1/3/12', '1/3/13', '1/3/14', '1/3/15')\n  AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH names(ga, metric) AS (VALUES ('1/3/2', 'Тамбур (архив LM, среднее)'), ('1/3/3', 'Холл 1 (архив LM, среднее)'), ('1/3/4', 'Спальня (архив LM, среднее)'), ('1/3/5', 'Гостиная 1 (архив LM, среднее)'), ('1/3/6', 'Гостиная 2 (архив LM, среднее)'), ('1/3/7', 'Кухня (архив LM, среднее)'), ('1/3/8', 'Ванная 1 (архив LM, среднее)'), ('1/3/10', 'Холл 2 (архив LM, среднее)'), ('1/3/11', 'Гостевая (архив LM, среднее)'), ('1/3/12', 'Настя (архив LM, среднее)'), ('1/3/13', 'Тим (архив LM, среднее)'), ('1/3/14', 'Ванная 2 (архив LM, среднее)'), ('1/3/15', 'Кабинет (архив LM, среднее)')),\ncandidates AS MATERIALIZED (\n  SELECT a.*, names.metric FROM lm_trend_archive_samples a JOIN names ON names.ga = a.ga\n  WHERE a.house_id = 'house' AND a.aggregation = 'AVERAGE'\n    AND a.bucket_start < $__timeTo() AND a.bucket_end > $__timeFrom()\n),\nraw_overlap AS MATERIALIZED (\n  SELECT e.ga, e.ts FROM events e\n  WHERE e.house_id = 'house' AND e.ga IN (SELECT ga FROM names)\n    AND e.ts >= (SELECT min(bucket_start) FROM candidates)\n    AND e.ts < (SELECT max(bucket_end) FROM candidates)\n), samples AS (\n  SELECT greatest($__timeFrom(), least($__timeTo(),\n           a.bucket_start + (a.bucket_end - a.bucket_start) / 2)) AS ts,\n         a.value, a.metric\n  FROM candidates a\n  WHERE NOT EXISTS (\n      SELECT 1 FROM raw_overlap e WHERE e.ga = a.ga\n        AND e.ts >= a.bucket_start AND e.ts < a.bucket_end\n    )\n    AND NOT EXISTS (\n      SELECT 1 FROM lm_trend_archive_samples finer\n      WHERE finer.house_id = a.house_id AND finer.ga = a.ga\n        AND finer.aggregation = 'AVERAGE'\n        AND finer.bucket_start < a.bucket_end AND finer.bucket_end > a.bucket_start\n        AND (finer.resolution_seconds < a.resolution_seconds OR\n             (finer.resolution_seconds = a.resolution_seconds AND\n              (finer.trend_id, finer.bucket_start, finer.bucket_end) <\n              (a.trend_id, a.bucket_start, a.bucket_end)))\n    )\n)\nSELECT $__timeGroupAlias(ts, $__interval), avg(value) AS value, metric\nFROM samples GROUP BY 1, metric ORDER BY 1, metric"
         }
       ],
       "fieldConfig": {
@@ -310,9 +328,25 @@
             "fillOpacity": 0,
             "spanNulls": 3600000,
             "insertNulls": 172800000,
-            "lineInterpolation": "linear"
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "line"
+            }
           },
-          "unit": "celsius"
+          "unit": "celsius",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "semi-dark-red",
+                "value": 28
+              }
+            ]
+          }
         }
       },
       "options": {
@@ -326,7 +360,7 @@
           "sort": "none"
         }
       },
-      "description": "Все зоны ТП из manage_warm_floor (1/3/*), не только комнаты с картой. В т.ч. тамбур, холлы, ванные, кабинет, гостевая."
+      "description": "Все зоны ТП из manage_warm_floor (1/3/*), не только комнаты с картой. В т.ч. тамбур, холлы, ванные, кабинет, гостевая. Архив LM — средние за интервалы, отдельно от событий."
     },
     {
       "id": 10,
@@ -427,5 +461,8 @@
       },
       "description": "Строб как у света: жёлтый = реле ВКЛ (греет), тёмный = выкл. Ширина полосы = сколько грело. Status 1/5/*, сырые events."
     }
-  ]
+  ],
+  "templating": {
+    "list": []
+  }
 }

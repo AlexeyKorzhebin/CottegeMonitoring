@@ -91,7 +91,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 _is_prod = settings.env in ("production", "prod")
 app = FastAPI(
     title="CottageMonitoring",
-    version="0.1.0",
+    version="0.3.12",
     lifespan=lifespan,
     # Disable interactive docs / schema in production (info-disclosure hardening).
     docs_url=None if _is_prod else "/docs",

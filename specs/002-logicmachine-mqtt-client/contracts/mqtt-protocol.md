@@ -1,6 +1,6 @@
 # MQTT Protocol: Logic Machine Client → Server
 
-**Спецификация**: [../001-server-mqtt-ingestor/contracts/mqtt-topics.md](../001-server-mqtt-ingestor/contracts/mqtt-topics.md)
+**Спецификация**: [../001-server-mqtt-ingestor/contracts/mqtt-topics.md](../../001-server-mqtt-ingestor/contracts/mqtt-topics.md)
 
 Данный документ — краткая ссылка на контракт для реализации клиента.
 
@@ -21,7 +21,8 @@
 
 | Topic | QoS | Retain | Когда |
 |-------|-----|--------|-------|
-| `.../events` | 0/1 | no | При каждом groupwrite |
+| `.../history/batch` | 1 | no | С версии 1.2.0, накопленные groupwrite и groupresponse всех параметров |
+| `.../events`, `.../events/batch` | 0/1 | no | Ранее выпущенные клиенты |
 | `.../state/ga/<ga>` | 1 | yes | При groupwrite + при snapshot |
 | `.../meta/objects` | 1 | yes | При старте, при изменении схемы, если ≤100 объектов |
 | `.../meta/objects/chunk/<n>` | 1 | yes | При >100 объектах |
@@ -35,6 +36,7 @@
 
 | Topic | QoS | Назначение |
 |-------|-----|------------|
+| `.../history/ack` | 1 | Подтверждение записи пачки в БД |
 | `.../cmd` | 1 | Команды управления; спец-payload `{"action":"restart"}` — ack + самоперезапуск daemon (v1.1.3+) |
 | `.../rpc/req/<client_id>` | 0/1 | RPC: meta, snapshot |
 
@@ -42,4 +44,4 @@
 
 ## Форматы payload
 
-См. [../001-server-mqtt-ingestor/contracts/mqtt-topics.md](../001-server-mqtt-ingestor/contracts/mqtt-topics.md) — разделы Message Schemas.
+См. [../001-server-mqtt-ingestor/contracts/mqtt-topics.md](../../001-server-mqtt-ingestor/contracts/mqtt-topics.md) — разделы Message Schemas.

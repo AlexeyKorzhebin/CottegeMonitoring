@@ -46,3 +46,6 @@ server/scripts/bench_mcp_models/results/
 secrets/**
 !secrets/**/*.example
 
+# Private recovery export: real household measurements must stay outside Git.
+/server/deploy/recovery/lm-trends-2026-11-28-29.json
+

@@ -210,8 +210,14 @@ NAV_MD = (
 # Utility meter: consumption Total — kWh with 2 decimals (no SI→MWh scaling).
 METER_TOTAL_GA = "32/1/59"
 METER_SQL = f"""
-SELECT cs.ts AS time,
-  round({CS_NUM}::numeric, 2) AS value
+SELECT round({CS_NUM}::numeric, 2) AS value,
+  EXISTS (
+    SELECT 1 FROM events e
+    WHERE e.house_id = cs.house_id AND e.ga = '{METER_TOTAL_GA}'
+      AND e.type IN ('knx.groupwrite', 'knx.groupresponse')
+      AND e.ts >= now() - interval '1 hour' AND e.ts <= now()
+      AND {NUM} = {CS_NUM}
+  ) AS confirmed_fresh
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '{METER_TOTAL_GA}'
 """.strip()
@@ -278,10 +284,13 @@ def timeseries(
     fill_opacity=0,
     description=None,
     span_nulls_ms: int | None = None,
+    archive_series: list[tuple[str, str]] | None = None,
 ):
     """Line chart. Default fill_opacity=0 — area fills under multi-series (°C/%) are noise."""
     p = panel_common(title, "timeseries", x, y, w, h)
     p["targets"] = [sql_target("A", sql)]
+    if archive_series:
+        p["targets"].append(sql_target("B", _archive_avg_sql(archive_series)))
     # Do NOT use $__timeGroupAlias(..., NULL) over long ranges — it can allocate
     # huge null arrays and crash the browser (RangeError: Invalid array length).
     field_cfg = {
@@ -583,6 +592,46 @@ GROUP BY 1 ORDER BY 1
 """.strip()
 
 
+def _archive_avg_sql(series: list[tuple[str, str]]) -> str:
+    """Return only existing LM archive series; raw events take precedence."""
+    names = ", ".join(f"('{ga}', '{name} (архив LM, среднее)')" for name, ga in series)
+    return f"""
+WITH names(ga, metric) AS (VALUES {names}),
+candidates AS MATERIALIZED (
+  SELECT a.*, names.metric FROM lm_trend_archive_samples a JOIN names ON names.ga = a.ga
+  WHERE a.house_id = 'house' AND a.aggregation = 'AVERAGE'
+    AND a.bucket_start < $__timeTo() AND a.bucket_end > $__timeFrom()
+),
+raw_overlap AS MATERIALIZED (
+  SELECT e.ga, e.ts FROM events e
+  WHERE e.house_id = 'house' AND e.ga IN (SELECT ga FROM names)
+    AND e.ts >= (SELECT min(bucket_start) FROM candidates)
+    AND e.ts < (SELECT max(bucket_end) FROM candidates)
+), samples AS (
+  SELECT greatest($__timeFrom(), least($__timeTo(),
+           a.bucket_start + (a.bucket_end - a.bucket_start) / 2)) AS ts,
+         a.value, a.metric
+  FROM candidates a
+  WHERE NOT EXISTS (
+      SELECT 1 FROM raw_overlap e WHERE e.ga = a.ga
+        AND e.ts >= a.bucket_start AND e.ts < a.bucket_end
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM lm_trend_archive_samples finer
+      WHERE finer.house_id = a.house_id AND finer.ga = a.ga
+        AND finer.aggregation = 'AVERAGE'
+        AND finer.bucket_start < a.bucket_end AND finer.bucket_end > a.bucket_start
+        AND (finer.resolution_seconds < a.resolution_seconds OR
+             (finer.resolution_seconds = a.resolution_seconds AND
+              (finer.trend_id, finer.bucket_start, finer.bucket_end) <
+              (a.trend_id, a.bucket_start, a.bucket_end)))
+    )
+)
+SELECT $__timeGroupAlias(ts, $__interval), avg(value) AS value, metric
+FROM samples GROUP BY 1, metric ORDER BY 1, metric
+""".strip()
+
+
 def _floor_temp_history_sql(zones: list[tuple[str, str, str]]) -> str:
     """Wide timeseries: one column per floor-temp GA (1/3/*)."""
     return _wide_avg_sql([(name, floor_ga) for name, floor_ga, _relay in zones])
@@ -658,13 +707,13 @@ def supplier_meter(y):
         f'''SELECT coalesce(value::text, 'Нет показаний') AS "Показание, кВт·ч",
        json_build_object(
            'color', CASE
-               WHEN value >= 0 AND time BETWEEN now() - interval '1 hour' AND now()
+               WHEN value >= 0 AND confirmed_fresh
                THEN '#73BF69' ELSE '#F2495C' END,
            'fontSize', '24px', 'fontWeight', '650'
        )::text AS style
 FROM (SELECT 1) AS source LEFT JOIN ({METER_SQL}) AS reading ON true''',
         description=(
-            "Накопительное показание счётчика 32/1/59. Зелёное — получено в течение часа. "
+            "Накопительное показание счётчика 32/1/59. Зелёное — подтверждено событием KNX за последний час. "
             "Красное — устарело или отсутствует. Значение можно скопировать через просмотр ячейки."
         ),
         field_config={
@@ -856,6 +905,7 @@ samples AS (
       AND r.last_sample >= r.day + interval '1 day' - interval '2 hours'
       AND NOT l.correction AND NOT r.correction
       AND x.transfer BETWEEN 0 AND g.reading - g.previous
+      AND (lr.kwh IS NULL OR rr.kwh IS NULL OR lr.kwh + rr.kwh = l.kwh + r.kwh)
 ), adjustments AS (
     SELECT side.day, max(side.transfer) AS transfer, max(side.end_shift) AS end_shift,
            max(side.source) AS source
@@ -985,22 +1035,55 @@ WITH clock AS (
 ), pairs AS (
     SELECT ts, kwh, lag(ts) OVER w AS previous_ts, lag(kwh) OVER w AS previous
     FROM readings WINDOW w AS (ORDER BY ts, kwh)
-), hourly AS (
+), metered AS (
     SELECT date_trunc('hour', ts AT TIME ZONE '{zone}') AS hour,
-           sum(kwh - previous) FILTER (
-               WHERE ts - previous_ts <= interval '2 hours' AND kwh >= previous
-           ) AS kwh
+           (array_agg(previous ORDER BY ts, kwh))[1] AS initial,
+           (array_agg(kwh ORDER BY ts DESC, kwh DESC))[1] AS ending,
+           min(least(kwh, previous)) AS lowest, max(greatest(kwh, previous)) AS highest,
+           min(previous_ts) AS first_anchor, max(ts) AS last_anchor
     FROM pairs CROSS JOIN clock c
     WHERE ts >= c.start_at
     GROUP BY 1
+), reports AS (
+    SELECT date_trunc('hour', e.ts AT TIME ZONE '{zone}') - interval '1 hour' AS hour,
+           min({ENERGY_VALUE}) AS kwh
+    FROM events e CROSS JOIN clock c
+    WHERE e.house_id = 'house' AND e.ga = '32/1/57' AND e.type = 'knx.groupwrite'
+      AND {ENERGY_NUMERIC}
+      AND e.ts >= c.start_at AND e.ts < LEAST(now(), c.stop_at + interval '15 minutes')
+      AND extract(minute FROM e.ts AT TIME ZONE '{zone}') < 15
+    GROUP BY 1 HAVING min({ENERGY_VALUE}) = max({ENERGY_VALUE})
+), hours AS (
+    SELECT slot AT TIME ZONE '{zone}' AS hour,
+           greatest(slot, start_at) AS lo, least(slot + interval '1 hour', stop_at) AS hi
+    FROM clock CROSS JOIN LATERAL generate_series(
+        date_trunc('hour', start_at AT TIME ZONE '{zone}') AT TIME ZONE '{zone}',
+        stop_at - interval '1 microsecond', interval '1 hour'
+    ) slot
+), hourly AS (
+    SELECT h.hour, h.lo AS time,
+           coalesce(CASE WHEN m.first_anchor BETWEEN h.lo - interval '10 minutes' AND h.lo
+                          AND m.last_anchor BETWEEN h.hi - interval '10 minutes' AND h.hi
+                          AND m.initial = m.lowest AND m.ending = m.highest
+                         THEN m.ending - m.initial END,
+                    CASE WHEN h.hi - h.lo = interval '1 hour' THEN r.kwh END) AS kwh,
+           a.value / 1000.0 AS archive_kwh
+    FROM hours h LEFT JOIN metered m USING (hour) LEFT JOIN reports r USING (hour)
+    LEFT JOIN lm_trend_archive_samples a
+      ON a.house_id = 'house' AND a.ga = '32/1/35' AND a.aggregation = 'AVERAGE'
+     AND a.resolution_seconds = 3600 AND a.bucket_start = h.lo AND a.bucket_end = h.hi
 )
 """
     if not today_comparison:
-        return query + f'SELECT hour AT TIME ZONE \'{zone}\' AS time, kwh AS "Расход" FROM hourly ORDER BY time'
+        return query + """
+SELECT time, coalesce(kwh, archive_kwh) AS value,
+       CASE WHEN kwh IS NOT NULL THEN 'Расход' ELSE 'По средней мощности LM' END AS metric
+FROM hourly WHERE coalesce(kwh, archive_kwh) IS NOT NULL ORDER BY time
+""".strip()
     return query + """
 SELECT lpad(slot::text, 2, '0') || ':00' AS "Час МСК",
-       CASE WHEN slot < extract(hour FROM c.local_now) THEN today.kwh END AS "Сегодня",
-       yesterday.kwh AS "Вчера"
+       CASE WHEN slot < extract(hour FROM c.local_now) THEN coalesce(today.kwh, today.archive_kwh) END AS "Сегодня",
+       coalesce(yesterday.kwh, yesterday.archive_kwh) AS "Вчера"
 FROM clock c CROSS JOIN generate_series(0, 23) AS slot
 LEFT JOIN hourly today ON today.hour = date_trunc('day', c.local_now) + slot * interval '1 hour'
 LEFT JOIN hourly yesterday ON yesterday.hour =
@@ -1090,19 +1173,9 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} LIKE '1/2/%'
             y,
             24,
             7,
-            f"""
-SELECT
-  $__timeGroupAlias(e.ts, $__interval),
-  avg({NUM}) AS "Total P"
-FROM events e
-WHERE e.house_id = 'house'
-  AND e.ga = '32/1/35'
-  AND $__timeFilter(e.ts)
-GROUP BY 1
-ORDER BY 1
-""".strip(),
-            unit="watt",
-            description="Активная мощность дома во времени.",
+            _wide_avg_sql([("Total P", "32/1/35")]),
+            unit="watt", archive_series=[("Total P", "32/1/35")],
+            description="Активная мощность дома во времени. Архив LM — средние за интервалы; исходные события показаны отдельно.",
         )
     )
     y += 7
@@ -1225,7 +1298,7 @@ def energy():
         ))
     tariff = stat(
         "Ставка", 20, 0, 4, 4,
-        f"""SELECT CASE tier WHEN 2 THEN rate2 WHEN 3 THEN rate3 ELSE rate1 END AS value
+        f"""SELECT CASE tier WHEN 1 THEN rate1 WHEN 2 THEN rate2 WHEN 3 THEN rate3 END AS value
 FROM ({month_sql}) AS m""",
         unit="suffix: ₽/кВт·ч", decimals=2, graph_mode="none", color_mode="none", no_value="Нет ставки",
         description="Цена следующего кВт·ч по одноставочному сельскому тарифу Московской области.",
@@ -1379,7 +1452,7 @@ FROM ({monthly}) AS m ORDER BY month DESC
     hourly = timeseries(
         "Расход по часам", 0, 27, 24, 7, energy_hour_sql(),
         unit="suffix: кВт·ч", description=(
-            "Дельты между близкими показаниями. Время расхода в паузах дольше двух часов неизвестно."
+            "Разность показаний у границ часа либо часовой итог контроллера. Если доступна только средняя мощность за полный час, оценка показана отдельным рядом."
         ), span_nulls_ms=False,
     )
     hourly["timeFrom"] = "24h"
@@ -1412,16 +1485,9 @@ FROM current_state cs WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'""",
             y,
             24,
             8,
-            f"""
-SELECT
-  $__timeGroupAlias(e.ts, $__interval),
-  avg({NUM}) AS "Total P"
-FROM events e
-WHERE e.house_id = 'house' AND e.ga = '32/1/35' AND $__timeFilter(e.ts)
-GROUP BY 1 ORDER BY 1
-""".strip(),
-            unit="watt",
-            description="Активная мощность дома, Вт.",
+            _wide_avg_sql([("Total P", "32/1/35")]),
+            unit="watt", archive_series=[("Total P", "32/1/35")],
+            description="Активная мощность дома, Вт. Архив LM — средние за интервалы; исходные события показаны отдельно.",
         )
     )
     y += 8
@@ -1548,10 +1614,10 @@ def climate():
             24,
             11,
             _wide_avg_sql(AIR_TEMP),
-            unit="celsius",
+            unit="celsius", archive_series=AIR_TEMP,
             description=(
                 "Все Zigbee-датчики воздуха 33/1/* + улица 32/5/1. "
-                "Тамбура отдельного воздуха нет (только пол)."
+                "Тамбура отдельного воздуха нет (только пол). Архив LM — средние за интервалы, отдельно от событий."
             ),
         )
     )
@@ -1567,8 +1633,8 @@ def climate():
             16,
             11,
             _wide_avg_sql(AIR_HUMIDITY),
-            unit="humidity",
-            description="Все Zigbee humidity 33/1/* + улица 32/5/3.",
+            unit="humidity", archive_series=AIR_HUMIDITY,
+            description="Все Zigbee humidity 33/1/* + улица 32/5/3. Архив LM — средние за интервалы, отдельно от событий.",
         )
     )
     panels.append(
@@ -1663,13 +1729,21 @@ ORDER BY f.zone
             10,
             10,
             _floor_temp_history_sql(HEAT_ZONES),
-            unit="celsius",
+            unit="celsius", archive_series=[(name, ga) for name, ga, _ in HEAT_ZONES],
             description=(
                 "Все зоны ТП из manage_warm_floor (1/3/*), не только комнаты с картой. "
-                "В т.ч. тамбур, холлы, ванные, кабинет, гостевая."
+                "В т.ч. тамбур, холлы, ванные, кабинет, гостевая. "
+                "Архив LM — средние за интервалы, отдельно от событий."
             ),
         )
     )
+    floor_defaults = panels[-1]["fieldConfig"]["defaults"]
+    floor_defaults["custom"]["thresholdsStyle"] = {"mode": "line"}
+    floor_defaults["thresholds"] = {
+        "mode": "absolute",
+        "steps": [{"color": "transparent", "value": None},
+                  {"color": "semi-dark-red", "value": 28}],
+    }
     y += 10
 
     panels.append(row("Реле отопления (история)", y))
@@ -1687,12 +1761,14 @@ ORDER BY f.zone
         )
     )
 
-    return dashboard(
+    result = dashboard(
         "Cottage — Climate",
         "cottage-climate",
         panels,
         ["cottage", "climate", "temperature"],
     )
+    result["templating"] = {"list": []}
+    return result
 
 
 def lights():

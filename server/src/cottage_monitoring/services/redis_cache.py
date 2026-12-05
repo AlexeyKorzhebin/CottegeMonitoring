@@ -32,7 +32,30 @@ class RedisCache:
             raise RuntimeError("Redis not connected. Call connect() first.")
         key = self._key(house_id)
         value = json.dumps(data)
-        await self._client.hset(key, ga, value)
+        # Commit/cache scheduling can invert writes. Compare source time first,
+        # then the committed observation time when events share a timestamp.
+        await self._client.eval(
+            """
+            local old = redis.call('HGET', KEYS[1], ARGV[1])
+            local incoming = cjson.decode(ARGV[2])
+            if old then
+                local ok, current = pcall(cjson.decode, old)
+                if ok then
+                    local ct = tonumber(current.ts) or 0
+                    local it = tonumber(incoming.ts) or 0
+                    if ct > it then return 0 end
+                    if ct == it and (current.server_received_ts or '') >
+                                     (incoming.server_received_ts or '') then return 0 end
+                end
+            end
+            redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+            return 1
+            """,
+            1,
+            key,
+            ga,
+            value,
+        )
 
     async def get_state(self, house_id: str, ga: str) -> dict[str, Any] | None:
         """HGET from state:{house_id}, field {ga}. Returns dict or None."""

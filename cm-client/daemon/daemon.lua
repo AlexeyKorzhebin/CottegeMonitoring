@@ -1,4 +1,4 @@
--- Cottage Monitoring MQTT Client Daemon v1.1.4
+-- Cottage Monitoring MQTT Client Daemon v1.2.0
 -- Compact MQTT+cmd+meta+localbus + event batching. Always pump loop(); treat only numeric nonzero as error.
 storage.set('cm_force_restart', nil)
 storage.set('cm_started_ts', os.time())
@@ -9,7 +9,7 @@ storage.set('cm_last_error', '')
 storage.set('cm_reconnect_count', 0)
 -- Baseline for watchdog events_stale check; refreshed via hb() on each localbus event
 storage.set('cm_last_event_ts', os.time())
-storage.set('cm_boot', 'v114_start')
+storage.set('cm_boot', 'v120_start')
 
 local config = require('config')
 local json = require('json')
@@ -78,6 +78,168 @@ local S = {
   dropped_throttle_written = 0, dropped_nofind_written = 0, last_snapshot_ts_written = 0,
   restart_at = nil,
 }
+-- BEGIN DURABLE HISTORY
+-- Disk journal + numeric offsets: backlog payloads stay on disk, not Lua RAM.
+-- close() protects process restarts; Lua has no fsync primitive (power-loss caveat).
+local function new_history(path, max_events, max_bytes, encode, decode)
+  local q = { offsets = {}, head = 1, tail = 0, pending = 0, seq = 0,
+    bytes = 0, inflight = nil, error = '' }
+  local function read_event(offset, file)
+    file:seek('set', offset)
+    local line = file:read('*l')
+    local ok, record = pcall(decode, line or '')
+    if ok and type(record) == 'table' then return record.event end
+  end
+  local function replace()
+    local tmp = path .. '.tmp'
+    local out, err = io.open(tmp, 'w')
+    if not out then return nil, err end
+    local input = io.open(path, 'r')
+    local offsets = {}
+    local line = encode({ checkpoint = q.seq, stream_id = q.stream_id }) .. '\n'
+    local ok, why = out:write(line)
+    local bytes = #line
+    if ok then
+      for i = q.head, q.tail do
+        local event = input and read_event(q.offsets[i], input)
+        if not event then ok, why = nil, 'history read failed'; break end
+        line = encode({ event = event }) .. '\n'
+        offsets[#offsets + 1] = bytes
+        ok, why = out:write(line)
+        bytes = bytes + #line
+        if not ok then break end
+      end
+    end
+    if input then input:close() end
+    local closed, cerr = out:close()
+    if not ok or not closed then return nil, why or cerr end
+    local renamed, rerr = os.rename(tmp, path)
+    if not renamed then return nil, rerr end
+    q.offsets, q.head, q.tail, q.bytes = offsets, 1, #offsets, bytes
+    return true
+  end
+  local f = io.open(path, 'r')
+  if f then
+    while true do
+      local offset = f:seek()
+      local line = f:read('*l')
+      if not line then break end
+      q.bytes = f:seek()
+      local incomplete_line = q.bytes == offset + #line
+      if incomplete_line then q.torn_tail = true end
+      local ok, record = pcall(decode, line)
+      if not ok or type(record) ~= 'table' then
+        -- A crash can tear the final append. Preserve valid prefix by atomic
+        -- rewrite; skip no middle records and never invent an ACK.
+        if incomplete_line and f:read(1) == nil then q.torn_tail = true
+        else q.error = 'history journal corrupt (complete record); preserve file' end
+        break
+      end
+      if record.checkpoint then
+        q.seq = math.max(q.seq, record.checkpoint)
+        if record.stream_id then q.stream_id = record.stream_id end
+      end
+      if record.event then
+        q.seq = math.max(q.seq, tonumber(record.event.event_id) or 0)
+        q.tail = q.tail + 1; q.offsets[q.tail] = offset; q.pending = q.pending + 1
+      elseif record.ack then
+        while q.pending > 0 and (q.seq - q.pending + 1) <= record.ack do
+          q.offsets[q.head] = nil; q.head = q.head + 1; q.pending = q.pending - 1
+        end
+      end
+    end
+    f:close()
+    if q.bytes > 0 and not q.stream_id then
+      q.error = 'history legacy journal has no stream_id; preserve file; operator migration required'
+    end
+    if q.torn_tail and q.error == '' then
+      local ok, err = replace()
+      if not ok then q.error = 'history torn-tail repair failed: ' .. tostring(err) end
+    end
+  end
+  if not q.stream_id and q.error == '' then
+    -- Kernel randomness avoids reusing event identities after spool recreation.
+    local random = io.open('/dev/urandom', 'rb')
+    local bytes = random and random:read(16)
+    if random then random:close() end
+    if bytes and #bytes == 16 then
+      q.stream_id = (bytes:gsub('.', function(c) return string.format('%02x', string.byte(c)) end))
+      local ok, err = replace()
+      if not ok then q.error = 'history stream checkpoint failed: ' .. tostring(err) end
+    else
+      q.error = 'history stream randomness unavailable'
+    end
+  end
+  local function append(record)
+    local limit = record.ack and max_bytes or (max_bytes - 1024)
+    if q.error ~= '' then return nil, q.error end
+    local line = encode(record) .. '\n'
+    if q.bytes + #line > limit and q.head == 1 then
+      return nil, 'history disk limit reached'
+    end
+    if q.bytes + #line > limit or q.head > 10000 then
+      local ok, err = replace()
+      if not ok then return nil, err end
+      if q.bytes + #line > limit then return nil, 'history disk limit reached' end
+    end
+    local out, err = io.open(path, 'a')
+    if not out then return nil, err end
+    local offset = q.bytes
+    local ok, why = out:write(line)
+    local closed, cerr = out:close()
+    if not ok or not closed then
+      q.error = 'history journal write failed: ' .. tostring(why or cerr)
+      return nil, q.error
+    end
+    q.bytes = q.bytes + #line
+    return true, offset
+  end
+  function q:add(event)
+    if self.pending >= max_events then return nil, 'history event limit reached' end
+    event.event_id = tostring(self.seq + 1)
+    local ok, offset = append({ event = event })
+    if not ok then return nil, offset end
+    self.seq = self.seq + 1; self.tail = self.tail + 1
+    self.offsets[self.tail] = offset; self.pending = self.pending + 1
+    return true
+  end
+  function q:batch(size)
+    if self.error ~= '' then return nil end
+    if self.inflight then return self.inflight end
+    if self.pending == 0 then return nil end
+    local input, err = io.open(path, 'r')
+    if not input then self.error = tostring(err); return nil end
+    local events = {}
+    for i = self.head, math.min(self.tail, self.head + size - 1) do
+      local event = read_event(self.offsets[i], input)
+      if not event then input:close(); self.error = 'history read failed'; return nil end
+      events[#events + 1] = event
+    end
+    input:close()
+    self.inflight = { stream_id = self.stream_id, batch_id = events[1].event_id .. ':' .. events[#events].event_id, events = events }
+    return self.inflight
+  end
+  function q:ack(id, stream_id)
+    if stream_id ~= self.stream_id then return false end
+    if not self.inflight or self.inflight.batch_id ~= id then return false end
+    local last = tonumber(self.inflight.events[#self.inflight.events].event_id)
+    local ok, err = append({ ack = last })
+    if not ok then return nil, err end
+    while self.pending > 0 and (self.seq - self.pending + 1) <= last do
+      self.offsets[self.head] = nil; self.head = self.head + 1; self.pending = self.pending - 1
+    end
+    self.inflight = nil
+    return true
+  end
+  return q
+end
+-- END DURABLE HISTORY
+local history = new_history(
+  cfg('history_path', '/home/apps/store/daemon/cottage-monitoring/history.jsonl'),
+  math.max(1, tonumber(cfg('history_max_events', 300000)) or 300000),
+  math.max(4096, tonumber(cfg('history_max_bytes', 134217728)) or 134217728), json.encode, json.decode)
+local history_retry_at, history_rejected = 0, 0
+
 local buffer = {}
 local event_batch = {}
 
@@ -88,6 +250,10 @@ local function hb(force)
   pcall(storage.set, 'cm_heartbeat', now)
   pcall(storage.set, 'cm_mqtt_connected', S.connected and true or false)
   pcall(storage.set, 'mqtt_connected', S.connected and true or false)
+  pcall(storage.set, 'cm_history_pending', history.pending)
+  pcall(storage.set, 'cm_history_bytes', history.bytes)
+  pcall(storage.set, 'cm_history_rejected', history_rejected)
+  pcall(storage.set, 'cm_history_error', history.error)
   -- Piggyback: persist last localbus event ts (watchdog G1) without extra write rate
   if S.last_event_ts ~= S.last_event_ts_written then
     S.last_event_ts_written = S.last_event_ts
@@ -117,17 +283,12 @@ local function do_pub(rel, payload, qos, retain)
   end
 end
 
--- Flush KNX event batch: events/batch + state/batch + retained state/ga (deduped by GA).
+-- Flush live state batch + retained state/ga (deduped by GA).
 local function flush_batch()
   if #event_batch == 0 then return end
   local state_by_ga = {}
-  local events_arr = {}
   for _, item in ipairs(event_batch) do
-    table.insert(events_arr, item.evt)
     state_by_ga[item.ga_safe] = item.state
-  end
-  if #events_arr > 0 then
-    do_pub('events/batch', json.encode({ events = events_arr }), 0, false)
   end
   local states_arr = {}
   for ga_safe, st in pairs(state_by_ga) do
@@ -216,8 +377,10 @@ local function setup_client()
     pcall(storage.set, 'cm_last_error', '')
     hb(true)
     pcall(function()
-      client:publish(C.base .. 'status/online', json.encode({ ts = os.time(), status = 'online', device_id = C.device_id, version = '1.1.4' }), 1, true)
+      client:publish(C.base .. 'status/online', json.encode({ ts = os.time(), status = 'online', device_id = C.device_id, version = '1.2.0' }), 1, true)
       client:subscribe(C.base .. 'cmd', 1)
+      client:subscribe(C.base .. 'history/ack', 1)
+      history_retry_at = 0
       client:subscribe(C.base .. 'rpc/req/' .. C.client_id, 1)
       local flush_cnt = 0
       for _, e in ipairs(buffer) do
@@ -235,7 +398,13 @@ local function setup_client()
     hb(true)
   end)
   client:callback_set('ON_MESSAGE', function(mid, topic, payload)
-    if topic:match('/cmd$') then
+    if topic == C.base .. 'history/ack' then
+      local ok, msg = pcall(json.decode, payload)
+      if ok and type(msg) == 'table' then
+        local acked, err = history:ack(msg.batch_id, msg.stream_id)
+        if acked then history_retry_at = 0 elseif err then set_err(err) end
+      end
+    elseif topic:match('/cmd$') then
       local ok, msg = pcall(json.decode, payload)
       if not ok or not msg then return end
       if msg.action == 'restart' then
@@ -321,14 +490,19 @@ local function handle_bus_event(event, ev_type)
     ts = ts, seq = S.seq, type = ev_type, ga = ga,
     id = obj.id, name = obj.name, datatype = obj.datatype or 0, value = val,
   }
+  local saved, save_err = history:add(evt)
+  if not saved then
+    history_rejected = history_rejected + 1
+    set_err('history: ' .. tostring(save_err))
+  end
   local state = { ts = ts, value = val, datatype = obj.datatype or 0 }
   if C.batch_interval > 0 then
-    table.insert(event_batch, { evt = evt, ga_safe = ga_safe, state = state })
+    table.insert(event_batch, { ga_safe = ga_safe, state = state })
     if C.batch_max_size > 0 and #event_batch >= C.batch_max_size then
       flush_batch()
     end
   else
-    do_pub('events', json.encode(evt), 0, false)
+    -- Durable history is pumped independently of live state.
     do_pub('state/ga/' .. ga_safe, json.encode(state), 1, true)
   end
 end
@@ -396,11 +570,20 @@ while true do
         S.reconnect_delay = math.min(S.reconnect_delay * 2, RECONNECT_MAX)
       end
     end
+    if S.connected and os.time() >= history_retry_at then
+      local batch = history:batch(math.max(1, math.min(100, C.batch_max_size)))
+      if batch then
+        do_pub('history/batch', json.encode(batch), 1, false)
+        history_retry_at = os.time() + 10
+      end
+    end
     if S.connected and not S.meta_sent then S.meta_sent = true; pcall(publish_meta) end
     if S.connected and (os.time() - S.last_health_pub_ts) >= HEALTH_INTERVAL then
       do_pub('status/health', json.encode({
-        ts = os.time(), status = 'online', version = '1.1.4',
+        ts = os.time(), status = 'online', version = '1.2.0',
         uptime = os.time() - S.started_ts, reconnects = S.reconnect_count, mqtt_connected = true,
+        history_pending = history.pending, history_bytes = history.bytes,
+        history_rejected = history_rejected, history_error = history.error,
         last_event_age = os.time() - S.last_event_ts,
         dropped_throttle = S.dropped_throttle,
         dropped_nofind = S.dropped_nofind,

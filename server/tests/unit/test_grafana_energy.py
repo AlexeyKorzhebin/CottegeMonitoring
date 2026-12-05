@@ -128,16 +128,26 @@ def test_meter_preserves_copy_text_and_distinguishes_stale_readings():
     if not command:
         pytest.skip("Set GRAFANA_TEST_PSQL to run the PostgreSQL fixture")
     query = load_generator().supplier_meter(2)["targets"][0]["rawSql"]
-    inputs = ["interval '59 minutes'", "interval '61 minutes'", "NULL::interval"]
+    cases = [
+        ("interval '59 minutes'", "interval '59 minutes'", "71580.4"),
+        ("interval '61 minutes'", "interval '61 minutes'", "71580.4"),
+        ("NULL::interval", "NULL::interval", "71580.4"),
+        ("interval '1 minute'", "interval '61 minutes'", "71580.4"),
+        ("interval '1 minute'", "interval '1 minute'", "71579.4"),
+    ]
     fixture = """
 WITH current_state AS (
     SELECT 'house' AS house_id, '32-1-59' AS ga, to_jsonb(71580.4) AS value,
-           now() - {age} AS ts WHERE {age} IS NOT NULL
+           now() - {state_age} AS ts WHERE {state_age} IS NOT NULL
+), events AS (
+    SELECT 'house' AS house_id, '32/1/59' AS ga, 'knx.groupwrite' AS type,
+           to_jsonb({event_value}::numeric) AS value, now() - {event_age} AS ts
+    WHERE {event_age} IS NOT NULL
 )
 """
-    sql = "\n".join(fixture.format(age=age) + f"""
+    sql = "\n".join(fixture.format(state_age=state_age, event_age=event_age, event_value=value) + f"""
 SELECT "Показание, кВт·ч", style::jsonb->>'color' FROM ({query}) AS result;
-""" for age in inputs)
+""" for state_age, event_age, value in cases)
     result = subprocess.run(
         [*shlex.split(command), "-XAt", "-v", "ON_ERROR_STOP=1"],
         input=sql, text=True, capture_output=True, check=True,
@@ -146,6 +156,8 @@ SELECT "Показание, кВт·ч", style::jsonb->>'color' FROM ({query}) A
         "71580.40|#73BF69",
         "71580.40|#F2495C",
         "Нет показаний|#F2495C",
+        "71580.40|#F2495C",
+        "71580.40|#F2495C",
     ]
 
 
@@ -162,15 +174,17 @@ def test_recover_day_pair_only_with_a_consistent_completed_day_report():
         ('2026-11-04 12:05', 3932), ('2026-11-04 23:59', 3940),
         ('2026-11-05 00:01', 3940), ('2026-11-05 12:00', 7), ('2026-11-05 23:59', 3950)
     """
-    # No report, a report smaller than the observed evening usage, and a valid report.
+    # Missing, too small, sufficient, or conflicting completed-day totals.
     statements = ["SET TIME ZONE 'Europe/Moscow';"]
-    for report in ("NULL", "3", "18"):
+    for report, preceding_report in (("NULL", "NULL"), ("3", "NULL"), ("18", "NULL"), ("18", "31")):
         statements.append(f"""
 WITH events AS (
     SELECT ts::timestamptz, 'house'::text AS house_id, '32/1/59'::text AS ga, to_jsonb(kwh) AS value, 'knx.groupwrite'::text AS type
     FROM (VALUES {readings}) AS r(ts, kwh)
     UNION ALL
     SELECT '2026-11-04 00:02'::timestamptz, 'house', '32/1/58', to_jsonb({report}::numeric), 'knx.groupwrite'
+    UNION ALL
+    SELECT '2026-11-03 00:02'::timestamptz, 'house', '32/1/58', to_jsonb({preceding_report}::numeric), 'knx.groupwrite'
 )
 SELECT day, day_kwh, day_source, round(day_tier1_rub, 2), round(day_tier2_rub, 2), month_kwh
 FROM ({rollup}) days WHERE day BETWEEN '2026-11-02' AND '2026-11-05' ORDER BY day;
@@ -184,4 +198,40 @@ FROM ({rollup}) days WHERE day BETWEEN '2026-11-02' AND '2026-11-05' ORDER BY da
     assert result.stdout.splitlines() == (without_split + corrections) * 2 + [
         "2026-11-02|32|1|149.20|96.48|3950", "2026-11-03|18|2|0.00|144.72|3950",
         *corrections,
+    ] + without_split + corrections
+
+
+def test_hourly_corrections_partial_windows_and_archive_fallback():
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL to run the PostgreSQL fixture")
+    generator = load_generator()
+    hourly = generator.energy_hour_sql().replace(
+        "$__timeFrom()", "'2026-11-11 00:00+03'::timestamptz"
+    ).replace("$__timeTo()", "'2026-11-11 04:30+03'::timestamptz")
+    sql = f"""
+SET TIME ZONE 'Europe/Moscow';
+WITH events AS (
+    SELECT ts::timestamptz, 'house' AS house_id, ga, to_jsonb(kwh) AS value, 'knx.groupwrite' AS type
+    FROM (VALUES
+        ('2026-11-10 23:59', '32/1/59', 100), ('2026-11-11 00:01', '32/1/59', 101),
+        ('2026-11-11 00:15', '32/1/59', 106), ('2026-11-11 00:20', '32/1/59', 104),
+        ('2026-11-11 00:59', '32/1/59', 109), ('2026-11-11 02:05', '32/1/59', 125),
+        ('2026-11-11 02:10', '32/1/59', 128), ('2026-11-11 03:02', '32/1/57', 7)
+    ) r(ts,ga,kwh)
+), lm_trend_archive_samples AS (
+    SELECT 'house' AS house_id, '32/1/35' AS ga, 'AVERAGE' AS aggregation, 3600 AS resolution_seconds,
+           hour AS bucket_start, hour + interval '1 hour' AS bucket_end, 1500.0 AS value
+    FROM generate_series('2026-11-11 00:00+03'::timestamptz,
+                         '2026-11-11 04:00+03'::timestamptz, interval '1 hour') AS hour
+)
+SELECT to_char(time,'HH24:MI'), round(value::numeric,2), metric FROM ({hourly}) h ORDER BY time;
+"""
+    result = subprocess.run(
+        [*shlex.split(command), "-qXAt", "-v", "ON_ERROR_STOP=1"],
+        input=sql, text=True, capture_output=True, check=True,
+    )
+    assert result.stdout.splitlines() == [
+        "00:00|9.00|Расход", "01:00|1.50|По средней мощности LM",
+        "02:00|7.00|Расход", "03:00|1.50|По средней мощности LM",
     ]

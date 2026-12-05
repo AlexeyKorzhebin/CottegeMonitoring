@@ -1,10 +1,12 @@
-version: "0.3.11"
-git_ref: "AlexeyKorzhebin/chore-project-review"
-image_tag: "cottage-monitoring:0.3.11"
-image_digest: "sha256:72c80ef2096a14bff0b2d7cef0c6d89a561e50c18469f0040f36bd4e198d232d"
+version: "0.3.12"
+git_ref: "main"
+image_tag: "cottage-monitoring:0.3.12"
+image_digest: "sha256:c8a3b0c6ef5a94170ecc7b5bc810dc76aa944fcd0f2a85ed76a048bf2d58d270"
 overlay_retired: true
-replaces_overlay: "cottage-monitoring:0.3.10"
+replaces_overlay: "cottage-monitoring:0.3.11"
 notes: |
-  v0.3.11: add get/set_ai_srv_switcher and get/set_projector (HA ИТ dashboard).
-  GAs: plug cmd/status 32/6/5|6, metrics 35/1/20–23; projector 32/6/2|3.
-  Also keeps 0.3.10: set_lights on=false never skip_unchanged.
+  Durable telemetry application ACKs, stream cursor dedup, liveness and cache ordering.
+  Alembic 009 + 010 applied; LM trend archive data preserved.
+  Wheel installed with --no-deps atop exact 0.3.11 image; all 53 other packages unchanged.
+  image_digest is the actual local Docker image/container ID, not a registry RepoDigest.
+  Private rollout evidence retained outside Git and on elion /opt/cottage-monitoring/releases/0.3.12/.

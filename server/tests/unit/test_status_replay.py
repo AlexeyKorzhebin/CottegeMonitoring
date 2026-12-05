@@ -70,3 +70,45 @@ def test_batch_and_retained_liveness(monkeypatch):
     assert ingestor.is_fresh_live_event(SimpleNamespace(retain=False), MessageType.EVENT_BATCH, payload)
     assert not ingestor.is_fresh_live_event(SimpleNamespace(retain=True), MessageType.EVENT_BATCH, payload)
     assert not ingestor.is_fresh_live_event(SimpleNamespace(retain=False), MessageType.EVENT_BATCH, {'events': 'bad'})
+
+
+@pytest.mark.parametrize('prefix,expected', [('', True), ('dev/', False)])
+def test_history_namespace_and_liveness(monkeypatch, prefix, expected):
+    from cottage_monitoring.services import delivery_service
+    monkeypatch.setattr(ingestor.settings, 'mqtt_topic_prefix', '')
+    monkeypatch.setattr(ingestor.time, 'time', lambda: 10000)
+    device = SimpleNamespace(online_status='offline')
+    ensure_house = AsyncMock()
+    ensure_device = AsyncMock(return_value=device)
+    status = AsyncMock()
+    history = AsyncMock()
+    monkeypatch.setattr(house_service, 'ensure_house', ensure_house)
+    monkeypatch.setattr(house_service, 'ensure_device', ensure_device)
+    monkeypatch.setattr(house_service, 'is_house_active', AsyncMock(return_value=True))
+    monkeypatch.setattr(house_service, 'handle_status', status)
+    monkeypatch.setattr(delivery_service, 'handle_history_batch', history)
+    payload = {'stream_id': 'test', 'batch_id': '1:1', 'events': [
+        {'event_id': '1', 'ts': 1, 'ga': '1/1/1', 'value': 1}]}
+    asyncio.run(ingestor.handle_message(msg('history/batch', payload, prefix=prefix)))
+    if not expected:
+        ensure_house.assert_not_awaited()
+        history.assert_not_awaited()
+        return
+    assert ensure_house.call_args.kwargs['touch_last_seen'] is False
+    assert ensure_device.call_args.kwargs['touch_last_seen'] is False
+    status.assert_not_awaited()
+    payload['events'][0]['ts'] = 10000
+    asyncio.run(ingestor.handle_message(msg('history/batch', payload, prefix=prefix)))
+    assert ensure_device.call_args.kwargs['touch_last_seen'] is True
+    status.assert_awaited_once()
+
+
+def test_history_ack_is_quietly_ignored(monkeypatch):
+    ensure = AsyncMock()
+    monkeypatch.setattr(house_service, 'ensure_house', ensure)
+    warning = AsyncMock()
+    monkeypatch.setattr(ingestor.logger, 'warning', warning)
+    for prefix in ('', 'dev/'):
+        asyncio.run(ingestor.handle_message(msg('history/ack', {}, prefix=prefix)))
+    ensure.assert_not_awaited()
+    warning.assert_not_called()

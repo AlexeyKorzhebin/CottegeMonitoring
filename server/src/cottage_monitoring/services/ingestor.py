@@ -25,7 +25,7 @@ def is_fresh_live_event(message, msg_type, payload: dict) -> bool:
         return False
     if msg_type == MessageType.EVENT:
         events = [payload]
-    elif msg_type == MessageType.EVENT_BATCH:
+    elif msg_type in (MessageType.EVENT_BATCH, MessageType.HISTORY_BATCH):
         events = payload.get("events", [])
         if not isinstance(events, list):
             return False
@@ -46,9 +46,15 @@ def is_fresh_live_event(message, msg_type, payload: dict) -> bool:
 async def handle_message(message: aiomqtt.Message) -> None:
     """Parse MQTT topic and dispatch to the correct service handler."""
     topic_str = str(message.topic)
+    if topic_str.endswith("/v1/history/ack"):
+        logger.debug("history_ack_ignored", topic=topic_str)
+        return
     parsed = parse_topic(topic_str, prefix=settings.mqtt_topic_prefix)
     if parsed is None and not settings.mqtt_topic_prefix and topic_str.startswith("dev/"):
         parsed = parse_topic(topic_str, prefix="dev/")
+        if parsed is not None and parsed.message_type == MessageType.HISTORY_BATCH:
+            logger.debug("foreign_history_ignored", topic=topic_str)
+            return
     if parsed is None:
         logger.warning("unknown_topic", topic=topic_str)
         return
@@ -83,8 +89,15 @@ async def handle_message(message: aiomqtt.Message) -> None:
 
     from cottage_monitoring.services.house_service import ensure_device, ensure_house, is_house_active
 
-    await ensure_house(house_id)
-    device = await ensure_device(house_id, device_id)
+    fresh_event = is_fresh_live_event(message, msg_type, payload)
+    telemetry = msg_type in (MessageType.EVENT, MessageType.EVENT_BATCH, MessageType.HISTORY_BATCH)
+    if msg_type == MessageType.HISTORY_BATCH:
+        from cottage_monitoring.services.delivery_service import validate_batch
+
+        validate_batch(payload)
+    touch_last_seen = fresh_event if telemetry else True
+    await ensure_house(house_id, touch_last_seen=touch_last_seen)
+    device = await ensure_device(house_id, device_id, touch_last_seen=touch_last_seen)
 
     # CMD_ACK and RPC_RESP are responses to our requests — always process them
     if msg_type not in (MessageType.STATUS, MessageType.CMD_ACK, MessageType.RPC_RESP):
@@ -93,7 +106,13 @@ async def handle_message(message: aiomqtt.Message) -> None:
             logger.warning("message_for_inactive_house", house_id=house_id, message_type=msg_type.value)
             return
 
-    if msg_type == MessageType.STATE:
+    if msg_type == MessageType.HISTORY_BATCH:
+        from cottage_monitoring.services.delivery_service import handle_history_batch
+
+        await handle_history_batch(
+            house_id, device_id, payload, topic_str.rsplit("/", 1)[0] + "/ack"
+        )
+    elif msg_type == MessageType.STATE:
         from cottage_monitoring.services.state_service import handle_state
 
         await handle_state(house_id, device_id, parsed.params["ga"], payload)
@@ -135,7 +154,7 @@ async def handle_message(message: aiomqtt.Message) -> None:
 
     # Successful current sensor events recover a stale/offline device naturally.
     # Live LWT still applies immediately, even with a connection-time timestamp.
-    if is_fresh_live_event(message, msg_type, payload) and device.online_status != "online":
+    if fresh_event and device.online_status != "online":
         from cottage_monitoring.services.house_service import handle_status
 
         await handle_status(house_id, device_id, {"status": "online"})

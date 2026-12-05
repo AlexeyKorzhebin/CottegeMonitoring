@@ -133,3 +133,22 @@ Creates contact point `cottage-telegram`, route `team=cottage`, alerts:
 - Instant heat Stat tiles: `now() AS time` + `ORDER BY time, metric` (Grafana long→wide needs time-sorted rows; otherwise **No data**).
 - Auto-refresh: 30s (Overview/Energy/Climate/Lights/AI-SRV), 1m (Batteries, LM Load).
 - Grafana 12 stores provisioned dashboards in unified storage (may not show in classic `dashboard` sqlite table).
+
+Отдельное правило `Cottage events stale` проверяет приём любых событий дома по
+`server_received_ts` и исходному `ts`: оба должны быть свежими в пределах 15 минут,
+при этом `ts` может опережать время сервера не более чем на 5 минут. Отсутствие
+таких событий 15 минут плюс 5 минут ожидания вызывает
+critical. Оно не зависит от retained status или `houses.last_seen`. Ошибки источника
+данных и NoData направляются в тот же Telegram отдельными alert instances.
+Для адресного обновления правила и маршрута без пересоздания контактов:
+
+```bash
+scp server/deploy/grafana/deploy_event_freshness.py elion:/tmp/cottage-deploy-event-freshness.py
+ssh elion 'sudo python3 /tmp/cottage-deploy-event-freshness.py'
+```
+
+PostgreSQL слушает Docker bridge `172.17.0.1`; drop-in
+`server/deploy/systemd/postgresql@.service.d/zz-wait-docker0.conf` ожидает именно
+этот адрес после запуска Docker до 60 секунд; при неудаче systemd повторяет
+запуск через 10 секунд. При изменении адреса обновить и `listen_addresses`,
+и drop-in; после установки drop-in выполнить `systemctl daemon-reload`.

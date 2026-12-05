@@ -75,6 +75,8 @@ async def handle_event(
     payload: dict,
     *,
     session: AsyncSession | None = None,
+    write_cache: bool = True,
+    deduplicate_seq: bool = True,
 ) -> None:
     """Append event to events table (all fields + raw_json + server_received_ts).
 
@@ -98,7 +100,7 @@ async def handle_event(
             house_id=house_id,
             device_id=device_id,
             ts=ts,
-            seq=payload.get("seq"),
+            seq=payload.get("seq") if deduplicate_seq else None,
             type_=payload.get("type"),
             ga=ga,
             object_id=payload.get("id"),
@@ -122,6 +124,7 @@ async def handle_event(
                 value=payload.get("value"),
                 datatype=payload.get("datatype", 0) or 0,
                 session=session,
+                write_cache=write_cache,
             )
 
         if own_session:

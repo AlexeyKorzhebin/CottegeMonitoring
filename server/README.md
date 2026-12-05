@@ -129,3 +129,29 @@ server/
 ├── pyproject.toml
 └── README.md
 ```
+
+### Durable delivery (0.3.12)
+
+`[dev/]cm/<house>/<device>/v1/history/batch` принимает
+`{"stream_id":"persistent-journal-uuid","batch_id":"1:50","events":[{"event_id":"1","ts":1700000000,"ga":"1/2/3","value":42}]}`.
+ACK на `history/ack` (`{"stream_id":"persistent-journal-uuid","batch_id":"1:50"}`, QoS 1, без retain) отправляется
+только после commit событий, актуального состояния и курсора доставки в PostgreSQL.
+При ошибке БД ACK отсутствует; повтор после потери ACK безопасен.
+
+Клиент хранит журнал и следующий `event_id` на диске атомарно; ID — положительное
+десятичное число `< 2^63`, строго возрастает в пределах устройства, включая перезапуск
+и опустошение очереди. Клиент отправляет единственный последовательный batch за раз.
+Сервер хранит один high-water cursor на house/device/stream_id, независимо от retention событий.
+`stream_id` создаётся для нового журнала и сохраняется на диске вместе с очередью.
+При потере/пересоздании журнала новый stream_id позволяет безопасно начать ID с 1.
+В пределах прежнего stream_id нельзя сбрасывать счётчик. ACK содержит тот же stream_id и batch_id. ID доставляются без пропусков; batch с разрывом относительно committed cursor
+не получает ACK до доставки пропущенных событий. Старые события сохраняются с исходным `ts`,
+но не заменяют более новое состояние. Исходный `seq` сохраняется в `raw_json`; колонка
+`events.seq` у reliable событий NULL, чтобы старый уникальный индекс seq/ts не терял
+события при перезапуске. Legacy topics поддерживаются, но reliable клиент не должен
+дублировать историю через `events` / `events/batch`. Replay не доказывает online.
+
+Перед запуском клиента обновить production image и применить `alembic upgrade head`
+(миграция 009). Проверка изолированной схемы на PostgreSQL:
+`COTTAGE_DELIVERY_TEST_DB_URL=<async SQLAlchemy URL> pytest tests/integration/test_delivery_isolated.py`.
+Тест создаёт и удаляет только собственную случайную схему.
