@@ -21,6 +21,12 @@ echo "== remote install =="
 ssh elion 'bash -s' <<'REMOTE'
 set -euo pipefail
 
+echo "== ensure Business Charts plugin version =="
+PLUGIN_VERSION=$(sudo python3 -c 'import json; print(json.load(open("/var/lib/grafana/plugins/volkovlabs-echarts-panel/plugin.json"))["info"]["version"])' 2>/dev/null || true)
+if [[ "$PLUGIN_VERSION" != "7.3.0" ]]; then
+  sudo grafana cli plugins install volkovlabs-echarts-panel 7.3.0
+fi
+
 PASS_FILE=/etc/cottage-monitoring/grafana-db.password
 sudo mkdir -p /etc/cottage-monitoring
 if [[ ! -f "$PASS_FILE" ]]; then

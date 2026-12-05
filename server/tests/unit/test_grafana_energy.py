@@ -33,11 +33,7 @@ def test_dashboard_defaults_and_shared_tariff():
     assert daily["timeFrom"] == "${daily_period}"
     controls = next(p for p in electricity["panels"] if p["type"] == "text")
     assert "[Последние 30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now&var-daily_period=29d/d)" in controls["options"]["content"]
-    assert any(
-        rule["matcher"] == {"id": "byType", "options": "time"}
-        and {"id": "unit", "value": "time:DD.MM.YYYY"} in rule["properties"]
-        for rule in daily["fieldConfig"]["overrides"]
-    )
+    assert "DD.MM.YYYY" in daily["targets"][0]["rawSql"]
     assert not overview.get("templating", {}).get("list")
 
 
@@ -92,28 +88,25 @@ ORDER BY day;
     ]
 
 
-def test_daily_dates_and_month_history_use_their_own_granularity():
+def test_daily_and_monthly_charts_use_unique_calendar_rows_and_share_monthly_data():
     panels = {panel["title"]: panel for panel in load_generator().energy()["panels"]}
     daily = panels["Расход и стоимость по дням"]
-    assert daily["type"] == "timeseries"
-    assert daily["options"]["tooltip"]["mode"] == "multi"
-    assert daily["fieldConfig"]["defaults"]["custom"]["stacking"]["mode"] == "normal"
-    consumption = next(o for o in daily["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Расход")
-    props = {p["id"]: p["value"] for p in consumption["properties"]}
-    assert props["custom.drawStyle"] == "line"
-    assert props["custom.axisPlacement"] == "right"
-    assert props["custom.stacking"]["mode"] == "none"
-    target, = daily["targets"]
-    assert target["format"] == "time_series"
-    sql = target["rawSql"]
-    assert 'AS "time"' in sql
-    assert "day_kwh" in sql and all(f"day_tier{tier}_rub" in sql for tier in (1, 2, 3))
-    assert "$__timeFrom()" in sql and "$__timeTo()" in sql
-    assert "Оценка стоимости по дням" not in panels
-    assert "Расход по диапазонам" not in panels
-    history_sql = panels["Месяцы · расход и оценка"]["targets"][0]["rawSql"]
-    assert "$__timeFrom()" not in history_sql
-    assert "interval '11 months'" in history_sql
+    monthly = panels["Расход и стоимость по месяцам"]
+    for panel, date_format in ((daily, "DD.MM.YYYY"), (monthly, "MM.YYYY")):
+        assert panel["type"] == "volkovlabs-echarts-panel"
+        assert "type: 'category', data: periods" in panel["options"]["getOption"]
+        assert "stack: 'rub'" in panel["options"]["getOption"]
+        assert "type: 'line', yAxisIndex: 1" in panel["options"]["getOption"]
+        target, = panel["targets"]
+        assert target["format"] == "table"
+        assert date_format in target["rawSql"]
+        assert "$__timeFrom()" in target["rawSql"] and "$__timeTo()" in target["rawSql"]
+    assert monthly["timeFrom"] == "11M/M"
+    table = panels["Месяцы · расход и оценка"]
+    assert table["targets"][0]["panelId"] == monthly["id"]
+    summary = panels["Расход за месяц"]
+    for name in ("До порога", "Стоимость за месяц", "Ставка"):
+        assert panels[name]["targets"][0]["panelId"] == summary["id"]
 
 
 def test_dashboards_show_the_same_copyable_meter_reading_at_the_top():
