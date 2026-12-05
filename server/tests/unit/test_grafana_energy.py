@@ -21,18 +21,18 @@ def test_dashboard_defaults_and_shared_tariff():
     generator = load_generator()
     electricity = generator.energy()
     overview = generator.overview()
-    assert electricity["time"]["from"] == "now-30d"
+    assert electricity["time"]["from"] == "now-29d/d"
     assert not next(
         link["keepTime"] for link in overview["links"] if link.get("title") == "Electricity"
     )
     assert electricity["timezone"] == overview["timezone"] == "Europe/Moscow"
-    period, = electricity["templating"]["list"]
-    assert period["name"] == "daily_period"
-    assert period["current"] == {"text": "30 дней", "value": "29d/d", "selected": True}
+    presets = {r["display"]: r for r in electricity["timepicker"]["quick_ranges"]}
+    assert presets["Последние 30 дней"]["from"] == electricity["time"]["from"]
+    assert presets["7 дней"]["from"] == "now-6d/d"
     daily = next(p for p in electricity["panels"] if p["title"] == "Расход и стоимость по дням")
-    assert daily["timeFrom"] == "${daily_period}"
+    assert "timeFrom" not in daily
     controls = next(p for p in electricity["panels"] if p["type"] == "text")
-    assert "[Последние 30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now&var-daily_period=29d/d)" in controls["options"]["content"]
+    assert "[Последние 30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now)" in controls["options"]["content"]
     assert "DD.MM.YYYY" in daily["targets"][0]["rawSql"]
     assert not overview.get("templating", {}).get("list")
 
@@ -265,4 +265,4 @@ def test_technical_panels_visible_on_open():
     assert expected <= by_title.keys()
     phase = by_title["Мощность по фазам (P L1/L2/L3)"]
     controls = next(p for p in panels if p["type"] == "text")
-    assert f"viewPanel={phase['id']}&from=${{__from}}&to=${{__to}}" in controls["options"]["content"]
+    assert f"/grafana/d/cottage-energy/?${{__url_time_range}}&viewPanel={phase['id']}" in controls["options"]["content"]

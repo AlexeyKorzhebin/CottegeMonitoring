@@ -14,7 +14,7 @@
   "graphTooltip": 1,
   "refresh": "1m",
   "time": {
-    "from": "now-30d",
+    "from": "now-29d/d",
     "to": "now"
   },
   "annotations": {
@@ -365,7 +365,7 @@
       "transparent": true,
       "options": {
         "mode": "markdown",
-        "content": "Даты из календаря справа вверху заменяют период графика. [Последние 30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now&var-daily_period=29d/d) · [Этот месяц](/grafana/d/cottage-energy/?from=now/M&to=now&var-daily_period=) · [12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now&var-daily_period=) · [Мощность по фазам](/grafana/d/cottage-energy/?viewPanel=19&from=${__from}&to=${__to})"
+        "content": "Период и произвольные даты — в календаре справа вверху. [7 дней](/grafana/d/cottage-energy/?from=now-6d/d&to=now) · [Последние 30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now) · [Этот месяц](/grafana/d/cottage-energy/?from=now/M&to=now) · [12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now) · [Мощность по фазам](/grafana/d/cottage-energy/?${__url_time_range}&viewPanel=19)"
       }
     },
     {
@@ -395,9 +395,7 @@
         "renderer": "svg",
         "editorMode": "code",
         "getOption": "// Business Charts runs this function for both calendar panels.\nconst frame = context.panel.data.series[0];\nif (!frame?.length) {\n  return { title: { text: 'Нет данных за этот период', left: 'center', top: 'middle' } };\n}\nconst fields = Object.fromEntries(frame.fields.map(field => [field.name, field.values]));\nconst monthly = Boolean(fields['Месяц']);\n// The shared monthly table starts with the newest month. Charts read left to right.\nconst indices = Array.from({ length: frame.length }, (_, i) => monthly ? frame.length - i - 1 : i);\nconst column = name => indices.map(i => fields[name][i]);\nconst periods = column(monthly ? 'Месяц' : 'День');\nconst tiers = ['Диапазон 1', 'Диапазон 2', 'Диапазон 3'];\nconst number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });\nconst format = (value, unit) => value == null ? '—' : number.format(value) + ' ' + unit;\nconst changes = column('Смена тарифа').flatMap((changed, i) => changed ? [{ xAxis: periods[i] }] : []);\n\nfunction tooltip(points) {\n  const i = indices[points[0].dataIndex];\n  const box = document.createElement('div');\n  const heading = document.createElement('strong');\n  heading.textContent = periods[points[0].dataIndex];\n  box.append(heading);\n  function line(text) {\n    const row = document.createElement('div');\n    row.textContent = text;\n    box.append(row);\n  }\n  line('Расход · ' + format(fields['кВт·ч'][i], 'кВт·ч'));\n  line('Стоимость · ' + format(fields['Оценка ₽'][i], '₽'));\n  for (const tier of tiers) {\n    if (fields[tier][i] > 0) line(tier + ' · ' + format(fields[tier][i], '₽'));\n  }\n  line('Средняя ставка · ' + format(fields['₽/кВт·ч'][i], '₽/кВт·ч'));\n  if (fields['Показания'][i]) line(fields['Показания'][i]);\n  if (fields['Смена тарифа'][i]) line('Изменение сельского тарифа');\n  return box;\n}\n\nreturn {\n  animation: false,\n  backgroundColor: 'transparent',\n  color: ['#73BF69', '#F2CC0C', '#F2495C', '#5794F2'],\n  grid: { top: 30, left: 8, right: 10, bottom: 39, containLabel: true },\n  legend: { bottom: 0, data: [...tiers, 'Расход'] },\n  tooltip: { trigger: 'axis', confine: true, formatter: tooltip },\n  xAxis: { type: 'category', data: periods, axisLabel: { hideOverlap: true }, axisTick: { alignWithLabel: true } },\n  yAxis: [\n    { type: 'value', name: '₽', min: 0 },\n    { type: 'value', name: 'кВт·ч', min: 0, splitLine: { show: false } },\n  ],\n  series: [\n    ...tiers.map(name => ({ name, type: 'bar', stack: 'rub', barMaxWidth: 72, data: column(name) })),\n    {\n      name: 'Расход', type: 'line', yAxisIndex: 1, data: column('кВт·ч'), connectNulls: false,\n      symbol: 'circle', symbolSize: 5,\n      markLine: {\n        silent: true, symbol: 'none', label: { show: false },\n        lineStyle: { color: '#FF9830', type: 'dashed' }, data: changes,\n      },\n    },\n  ],\n};\n"
-      },
-      "timeFrom": "${daily_period}",
-      "hideTimeOverride": true
+      }
     },
     {
       "id": 8,
@@ -1174,28 +1172,202 @@
       "description": "Последнее значение технического регистра 32/1/39, кВт·ч."
     }
   ],
-  "templating": {
-    "list": [
+  "timepicker": {
+    "quick_ranges": [
       {
-        "name": "daily_period",
-        "label": "Период графика",
-        "type": "query",
-        "datasource": {
-          "type": "postgres",
-          "uid": "cottage-monitoring-pg"
-        },
-        "refresh": 1,
-        "hide": 0,
-        "multi": false,
-        "includeAll": false,
-        "skipUrlSync": false,
-        "query": "SELECT label AS __text, period AS __value FROM (VALUES (1, '30 дней', '29d/d'), (2, '7 дней', '6d/d'), (3, 'Период сверху', '')) AS periods(position, label, period) ORDER BY position",
-        "current": {
-          "text": "30 дней",
-          "value": "29d/d",
-          "selected": true
-        },
-        "options": []
+        "display": "1 час",
+        "from": "now-1h",
+        "to": "now"
+      },
+      {
+        "display": "6 часов",
+        "from": "now-6h",
+        "to": "now"
+      },
+      {
+        "display": "24 часа",
+        "from": "now-24h",
+        "to": "now"
+      },
+      {
+        "display": "7 дней",
+        "from": "now-6d/d",
+        "to": "now"
+      },
+      {
+        "display": "Последние 30 дней",
+        "from": "now-29d/d",
+        "to": "now"
+      },
+      {
+        "display": "Этот месяц",
+        "from": "now/M",
+        "to": "now"
+      },
+      {
+        "display": "12 месяцев",
+        "from": "now-11M/M",
+        "to": "now"
+      },
+      {
+        "display": "5 минут",
+        "from": "now-5m",
+        "to": "now"
+      },
+      {
+        "display": "15 минут",
+        "from": "now-15m",
+        "to": "now"
+      },
+      {
+        "display": "30 минут",
+        "from": "now-30m",
+        "to": "now"
+      },
+      {
+        "display": "3 часа",
+        "from": "now-3h",
+        "to": "now"
+      },
+      {
+        "display": "12 часов",
+        "from": "now-12h",
+        "to": "now"
+      },
+      {
+        "display": "48 часов",
+        "from": "now-2d",
+        "to": "now"
+      },
+      {
+        "display": "Последние 7 × 24 часа",
+        "from": "now-7d",
+        "to": "now"
+      },
+      {
+        "display": "Последние 30 × 24 часа",
+        "from": "now-30d",
+        "to": "now"
+      },
+      {
+        "display": "90 дней",
+        "from": "now-90d",
+        "to": "now"
+      },
+      {
+        "display": "6 месяцев",
+        "from": "now-6M",
+        "to": "now"
+      },
+      {
+        "display": "Последний год",
+        "from": "now-1y",
+        "to": "now"
+      },
+      {
+        "display": "2 года",
+        "from": "now-2y",
+        "to": "now"
+      },
+      {
+        "display": "5 лет",
+        "from": "now-5y",
+        "to": "now"
+      },
+      {
+        "display": "Вчера",
+        "from": "now-1d/d",
+        "to": "now-1d/d"
+      },
+      {
+        "display": "Позавчера",
+        "from": "now-2d/d",
+        "to": "now-2d/d"
+      },
+      {
+        "display": "Этот день неделю назад",
+        "from": "now-7d/d",
+        "to": "now-7d/d"
+      },
+      {
+        "display": "Прошлая неделя",
+        "from": "now-1w/w",
+        "to": "now-1w/w"
+      },
+      {
+        "display": "Прошлый месяц",
+        "from": "now-1M/M",
+        "to": "now-1M/M"
+      },
+      {
+        "display": "Прошлый год",
+        "from": "now-1y/y",
+        "to": "now-1y/y"
+      },
+      {
+        "display": "Прошлый финансовый квартал",
+        "from": "now-1Q/fQ",
+        "to": "now-1Q/fQ"
+      },
+      {
+        "display": "Прошлый финансовый год",
+        "from": "now-1y/fy",
+        "to": "now-1y/fy"
+      },
+      {
+        "display": "Сегодня до текущего момента",
+        "from": "now/d",
+        "to": "now"
+      },
+      {
+        "display": "Сегодня целиком",
+        "from": "now/d",
+        "to": "now/d"
+      },
+      {
+        "display": "С начала недели",
+        "from": "now/w",
+        "to": "now"
+      },
+      {
+        "display": "Эта неделя целиком",
+        "from": "now/w",
+        "to": "now/w"
+      },
+      {
+        "display": "Этот месяц целиком",
+        "from": "now/M",
+        "to": "now/M"
+      },
+      {
+        "display": "С начала года",
+        "from": "now/y",
+        "to": "now"
+      },
+      {
+        "display": "Этот год целиком",
+        "from": "now/y",
+        "to": "now/y"
+      },
+      {
+        "display": "С начала финансового квартала",
+        "from": "now/fQ",
+        "to": "now"
+      },
+      {
+        "display": "Финансовый квартал целиком",
+        "from": "now/fQ",
+        "to": "now/fQ"
+      },
+      {
+        "display": "С начала финансового года",
+        "from": "now/fy",
+        "to": "now"
+      },
+      {
+        "display": "Финансовый год целиком",
+        "from": "now/fy",
+        "to": "now/fy"
       }
     ]
   }

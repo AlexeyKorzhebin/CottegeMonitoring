@@ -1374,10 +1374,11 @@ FROM ({energy_current_month_sql()}) AS m"""
     controls["options"] = {
         "mode": "markdown",
         "content": (
-            "Даты из календаря справа вверху заменяют период графика. "
-            "[Последние 30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now&var-daily_period=29d/d) · "
-            "[Этот месяц](/grafana/d/cottage-energy/?from=now/M&to=now&var-daily_period=) · "
-            "[12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now&var-daily_period=)"
+            "Период и произвольные даты — в календаре справа вверху. "
+            "[7 дней](/grafana/d/cottage-energy/?from=now-6d/d&to=now) · "
+            "[Последние 30 дней](/grafana/d/cottage-energy/?from=now-29d/d&to=now) · "
+            "[Этот месяц](/grafana/d/cottage-energy/?from=now/M&to=now) · "
+            "[12 месяцев](/grafana/d/cottage-energy/?from=now-11M/M&to=now)"
         ),
     }
     panels.append(controls)
@@ -1401,8 +1402,6 @@ ORDER BY d.day"""
         "Столбцы показывают стоимость по тарифным диапазонам, линия — расход. "
         "Сутки отсчитываются по МСК. Подсказка показывает источник восстановленных значений.",
     )
-    daily["timeFrom"] = "${daily_period}"
-    daily["hideTimeOverride"] = True
     panels.append(daily)
 
     monthly_sql = f"""
@@ -1522,8 +1521,7 @@ GROUP BY 1 ORDER BY 1
         )
     )
     controls["options"]["content"] += (
-        f" · [Мощность по фазам](/grafana/d/cottage-energy/?viewPanel={len(panels)}"
-        "&from=${__from}&to=${__to})"
+        f" · [Мощность по фазам](/grafana/d/cottage-energy/?${{__url_time_range}}&viewPanel={len(panels)})"
     )
     y += 8
 
@@ -1591,19 +1589,41 @@ FROM current_state cs WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'""",
         refresh="1m",
     )
     result["timezone"] = ENERGY_TIMEZONE
-    result["time"] = {"from": "now-30d", "to": "now"}
-    result["templating"] = {"list": [{
-        "name": "daily_period", "label": "Период графика", "type": "query",
-        "datasource": DS, "refresh": 1, "hide": 0,
-        "multi": False, "includeAll": False, "skipUrlSync": False,
-        "query": (
-            "SELECT label AS __text, period AS __value FROM (VALUES "
-            "(1, '30 дней', '29d/d'), (2, '7 дней', '6d/d'), "
-            "(3, 'Период сверху', '')) AS periods(position, label, period) ORDER BY position"
-        ),
-        "current": {"text": "30 дней", "value": "29d/d", "selected": True},
-        "options": [],
-    }]}
+    result["time"] = {"from": "now-29d/d", "to": "now"}
+    # Use the native picker, including in single-panel view. The rounded
+    # presets include today; the rolling presets below keep their usual span.
+    result["timepicker"] = {"quick_ranges": [
+        {"display": label, "from": start, "to": stop}
+        for label, start, stop in (
+            ("1 час", "now-1h", "now"), ("6 часов", "now-6h", "now"),
+            ("24 часа", "now-24h", "now"), ("7 дней", "now-6d/d", "now"),
+            ("Последние 30 дней", "now-29d/d", "now"), ("Этот месяц", "now/M", "now"),
+            ("12 месяцев", "now-11M/M", "now"),
+            ("5 минут", "now-5m", "now"), ("15 минут", "now-15m", "now"),
+            ("30 минут", "now-30m", "now"), ("3 часа", "now-3h", "now"),
+            ("12 часов", "now-12h", "now"), ("48 часов", "now-2d", "now"),
+            ("Последние 7 × 24 часа", "now-7d", "now"),
+            ("Последние 30 × 24 часа", "now-30d", "now"),
+            ("90 дней", "now-90d", "now"), ("6 месяцев", "now-6M", "now"),
+            ("Последний год", "now-1y", "now"), ("2 года", "now-2y", "now"),
+            ("5 лет", "now-5y", "now"),
+            ("Вчера", "now-1d/d", "now-1d/d"), ("Позавчера", "now-2d/d", "now-2d/d"),
+            ("Этот день неделю назад", "now-7d/d", "now-7d/d"),
+            ("Прошлая неделя", "now-1w/w", "now-1w/w"),
+            ("Прошлый месяц", "now-1M/M", "now-1M/M"),
+            ("Прошлый год", "now-1y/y", "now-1y/y"),
+            ("Прошлый финансовый квартал", "now-1Q/fQ", "now-1Q/fQ"),
+            ("Прошлый финансовый год", "now-1y/fy", "now-1y/fy"),
+            ("Сегодня до текущего момента", "now/d", "now"), ("Сегодня целиком", "now/d", "now/d"),
+            ("С начала недели", "now/w", "now"), ("Эта неделя целиком", "now/w", "now/w"),
+            ("Этот месяц целиком", "now/M", "now/M"),
+            ("С начала года", "now/y", "now"), ("Этот год целиком", "now/y", "now/y"),
+            ("С начала финансового квартала", "now/fQ", "now"),
+            ("Финансовый квартал целиком", "now/fQ", "now/fQ"),
+            ("С начала финансового года", "now/fy", "now"),
+            ("Финансовый год целиком", "now/fy", "now/fy"),
+        )
+    ]}
     result["annotations"]["list"].append({
         "name": "Изменение сельского тарифа", "hide": True,
         "enable": True, "iconColor": "orange",
