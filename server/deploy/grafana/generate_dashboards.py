@@ -964,14 +964,14 @@ def overview():
     y = 0
     panels.append(supplier_meter(y))
     panels.append(stat(
-        "Мощность", 6, y, 3, 4,
+        "Мощность", 6, y, 4, 4,
         f"""SELECT cs.ts AS time, {CS_NUM} AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/1/35'""".strip(),
         unit="suffix: Вт", decimals=0, color_mode="none", description="Активная мощность дома сейчас.",
     ))
     daily = stat(
-        "Расход сегодня", 9, y, 7, 4,
+        "Расход сегодня", 10, y, 7, 4,
         f'''SELECT today_kwh AS "Сегодня", yesterday_kwh AS "Вчера к этому времени"
 FROM ({energy_current_day_sql()}) AS totals''',
         unit="suffix: кВт·ч", decimals=2, no_value="нет данных",
@@ -981,18 +981,20 @@ FROM ({energy_current_day_sql()}) AS totals''',
     daily["options"]["orientation"] = "horizontal"
     panels.append(daily)
     month_sql = energy_current_month_sql()
-    panels.append(stat(
-        "Расход за месяц", 16, y, 4, 4,
-        f"SELECT time, kwh AS value FROM ({month_sql}) AS totals",
-        unit="suffix: кВт·ч", decimals=2, no_value="нет данных", color_mode="none",
-        description="Потребление с начала месяца по московскому времени.",
-    ))
-    panels.append(stat(
-        "Оценка за месяц", 20, y, 4, 4,
-        f"SELECT time, rub AS value FROM ({month_sql}) AS totals",
-        unit="suffix: ₽", decimals=2, no_value="нет данных", color_mode="none",
-        description="Оценка стоимости потребления с начала месяца по действующим тарифным ступеням.",
-    ))
+    month = stat(
+        "С начала месяца", 17, y, 7, 4,
+        f'''SELECT kwh AS "Расход", rub AS "Стоимость" FROM ({month_sql}) AS totals''',
+        decimals=2, no_value="нет данных", graph_mode="none",
+        text_mode="value_and_name", color_mode="none",
+        description="Потребление за текущий месяц по МСК и оценка платы по тарифным диапазонам.",
+    )
+    month["options"]["orientation"] = "horizontal"
+    month["fieldConfig"]["overrides"] = [
+        {"matcher": {"id": "byName", "options": label},
+         "properties": [{"id": "unit", "value": unit}]}
+        for label, unit in (("Расход", "suffix: кВт·ч"), ("Стоимость", "suffix: ₽"))
+    ]
+    panels.append(month)
     y += 4
     panels.append(row("Дом", y))
     y += 1
