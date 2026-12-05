@@ -19,15 +19,16 @@ CS_JOIN = "replace(cs.ga, '-', '/')"
 # II полугодие 2026 (с 01.07.2026): 7.46 ₽/кВт·ч — 1-й диапазон (до 3900 кВт·ч/мес),
 # 8.04 — 2-й (3900–6000), 10.86 — 3-й. Распоряжение Комитета по ценам и тарифам МО
 # № 396-Р от 29.12.2025. Если регион/категория другие — менять здесь одно число.
-# Сельский тариф, Московская область, II полугодие 2026 (с 01.07.2026):
-# диапазоны потребления за месяц. Учитываются прогрессивно.
+# Сельский тариф, Московская область, одноставочный. Три диапазона за месяц.
+# IV квартал 2026 (с 01.10.2026): 7,46 / 8,04 / 10,86 ₽/кВт·ч (распоряжение 396-Р).
 TARIFF_RUB_KWH = 7.46   # 1-й: до 3900 кВт·ч
 TARIFF_RUB_KWH_2 = 8.04  # 2-й: 3901–6000
 TARIFF_RUB_KWH_3 = 10.86  # 3-й: свыше 6000
 TIER1_MAX_KWH = 3900
 TIER2_MAX_KWH = 6000
-# I полугодие 2026 (до 01.07.2026) — для исторических месяцев на графике.
-TARIFF_H1 = (6.29, 6.67, 6.77)
+# До 01.10.2026 (I–III кварталы 2026): 6,29 / 6,67 / 6,77 ₽/кВт·ч (тот же 396-Р).
+TARIFF_SWITCH_ISO = "2026-10-01"
+TARIFF_PREV = (6.29, 6.67, 6.77)
 
 # Порог для gauge мощности дома: зелёный до 4 кВт, жёлтый до 7, красный выше.
 POWER_THRESHOLDS = {
@@ -390,6 +391,7 @@ def grouped_bars(
     time_from=None,
     time_to=None,
     x_field=None,
+    x_tick_label_rotation=0,
 ):
     """Bars side by side per x value (Bar chart panel).
 
@@ -414,7 +416,7 @@ def grouped_bars(
         "barRadius": 0,
         "fullHighlight": False,
         "showValue": "never",
-        "xTickLabelRotation": 0,
+        "xTickLabelRotation": x_tick_label_rotation,
         "xTickLabelSpacing": 0,
         "xTickLabelMaxLength": 24,
         "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom"},
@@ -896,8 +898,8 @@ def _tiered_cost_sql(kwh_expr: str, month_expr: str | None = None) -> str:
         if month_expr is None:
             return f"(${name}::numeric)"
         return (
-            f"(CASE WHEN {month_expr} < timestamp '2026-07-01' "
-            f"THEN {TARIFF_H1[idx]}::numeric ELSE (${name}::numeric) END)"
+            f"(CASE WHEN {month_expr} < timestamp '{TARIFF_SWITCH_ISO}' "
+            f"THEN {TARIFF_PREV[idx]}::numeric ELSE (${name}::numeric) END)"
         )
 
     p1, p2, p3 = price(0, "tariff1"), price(1, "tariff2"), price(2, "tariff3")
@@ -1342,7 +1344,7 @@ def _monthly_energy_sql(kind: str) -> str:
     """Monthly kWh / cost / effective price for the last 12 MSK months.
 
     generate_series keeps months without data on the axis: NULL (no bar) instead
-    of a fake zero. Until 01.07.2026 the rural tariff was 6.29 ₽/кВт·ч.
+    of a fake zero. Until 01.10.2026 the rural tariff was 6.29/6.67/6.77.
     """
     cte = f"""
 WITH months AS (
@@ -1375,9 +1377,15 @@ WITH months AS (
     else:
         value = f'round({cost} / nullif(m.kwh::numeric, 0), 2) AS "₽/кВт·ч"'
     return f"""{cte}
-SELECT (months.mon AT TIME ZONE 'Europe/Moscow') AS time, {value}
+SELECT
+  CASE extract(month FROM months.mon)
+    WHEN 1 THEN 'янв' WHEN 2 THEN 'фев' WHEN 3 THEN 'мар'
+    WHEN 4 THEN 'апр' WHEN 5 THEN 'май' WHEN 6 THEN 'июн'
+    WHEN 7 THEN 'июл' WHEN 8 THEN 'авг' WHEN 9 THEN 'сен'
+    WHEN 10 THEN 'окт' WHEN 11 THEN 'ноя' ELSE 'дек' END AS "месяц",
+  {value}
 FROM months LEFT JOIN m USING (mon)
-ORDER BY 1""".strip()
+ORDER BY months.mon""".strip()
 
 
 def energy():
@@ -1633,9 +1641,7 @@ WHERE s.prev_v IS NOT NULL
 GROUP BY 1 ORDER BY 1
 """.strip(),
             unit="suffix:kWh",
-            description="Суточный расход за последние 30 дней. Сутки по московскому времени.",
-            time_from="30d",
-
+            description="Суточный расход, кВт·ч. Сутки по московскому времени; период — из календаря сверху.",
         )
     )
     y += 9
@@ -1720,10 +1726,8 @@ ORDER BY 1
             unit="currencyRUB",
             description=(
                 "Стоимость суток прогрессивно по диапазонам месяца: "
-                "7.46 / 8.04 / 10.86 ₽/кВт·ч. Показаны последние 180 дней "
-                "(включая июль–сентябрь)."
+                "7.46 / 8.04 / 10.86 ₽/кВт·ч. Период — из календаря сверху."
             ),
-            time_from="180d",
         )
     )
 
@@ -1743,7 +1747,7 @@ ORDER BY 1
             "cost",
             "currencyRUB",
             "Стоимость по месяцам прогрессивно: 7.46 / 8.04 / 10.86 ₽/кВт·ч "
-            "(до 01.07.2026 — 6.29 / 6.67 / 6.77). Пустой столбик = нет данных.",
+            "(до 01.10.2026 — 6.29 / 6.67 / 6.77). Пустой столбик = нет данных.",
         ),
         (
             "Средняя цена, ₽/кВт·ч",
@@ -1755,7 +1759,7 @@ ORDER BY 1
     ]
     for i, (title, kind, unit, desc) in enumerate(monthly):
         panels.append(
-            bars(
+            grouped_bars(
                 title,
                 i * 8,
                 y,
@@ -1764,7 +1768,8 @@ ORDER BY 1
                 _monthly_energy_sql(kind),
                 unit=unit,
                 description=desc,
-                time_from="1y",
+                x_field="месяц",
+                x_tick_label_rotation=-90,
             )
         )
 

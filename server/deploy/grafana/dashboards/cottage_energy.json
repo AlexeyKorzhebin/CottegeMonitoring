@@ -892,8 +892,7 @@
           "sort": "none"
         }
       },
-      "description": "Суточный расход за последние 30 дней. Сутки по московскому времени.",
-      "timeFrom": "30d"
+      "description": "Суточный расход, кВт·ч. Сутки по московскому времени; период — из календаря сверху."
     },
     {
       "id": 21,
@@ -983,7 +982,7 @@
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND $__timeFilter(e.ts)\n), d AS (\n  SELECT (s.ts AT TIME ZONE 'Europe/Moscow')::date AS day,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n), p AS (\n  SELECT day, kwh, date_trunc('month', day) AS mon,\n         coalesce(sum(kwh) OVER (PARTITION BY date_trunc('month', day) ORDER BY day\n                  ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prev\n  FROM d\n)\nSELECT (p.day::timestamp AT TIME ZONE 'Europe/Moscow') AS time,\n       round((LEAST((p.prev + p.kwh), 3900)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.29::numeric ELSE ($tariff1::numeric) END) + GREATEST(LEAST((p.prev + p.kwh), 6000) - 3900, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.67::numeric ELSE ($tariff2::numeric) END) + GREATEST((p.prev + p.kwh) - 6000, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.77::numeric ELSE ($tariff3::numeric) END)) - (LEAST(p.prev, 3900)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.29::numeric ELSE ($tariff1::numeric) END) + GREATEST(LEAST(p.prev, 6000) - 3900, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.67::numeric ELSE ($tariff2::numeric) END) + GREATEST(p.prev - 6000, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-07-01' THEN 6.77::numeric ELSE ($tariff3::numeric) END)), 0) AS \"₽\"\nFROM p\nORDER BY 1"
+          "rawSql": "WITH s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND $__timeFilter(e.ts)\n), d AS (\n  SELECT (s.ts AT TIME ZONE 'Europe/Moscow')::date AS day,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n), p AS (\n  SELECT day, kwh, date_trunc('month', day) AS mon,\n         coalesce(sum(kwh) OVER (PARTITION BY date_trunc('month', day) ORDER BY day\n                  ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prev\n  FROM d\n)\nSELECT (p.day::timestamp AT TIME ZONE 'Europe/Moscow') AS time,\n       round((LEAST((p.prev + p.kwh), 3900)::numeric * (CASE WHEN p.mon < timestamp '2026-10-01' THEN 6.29::numeric ELSE ($tariff1::numeric) END) + GREATEST(LEAST((p.prev + p.kwh), 6000) - 3900, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-10-01' THEN 6.67::numeric ELSE ($tariff2::numeric) END) + GREATEST((p.prev + p.kwh) - 6000, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-10-01' THEN 6.77::numeric ELSE ($tariff3::numeric) END)) - (LEAST(p.prev, 3900)::numeric * (CASE WHEN p.mon < timestamp '2026-10-01' THEN 6.29::numeric ELSE ($tariff1::numeric) END) + GREATEST(LEAST(p.prev, 6000) - 3900, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-10-01' THEN 6.67::numeric ELSE ($tariff2::numeric) END) + GREATEST(p.prev - 6000, 0)::numeric * (CASE WHEN p.mon < timestamp '2026-10-01' THEN 6.77::numeric ELSE ($tariff3::numeric) END)), 0) AS \"₽\"\nFROM p\nORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -1016,8 +1015,7 @@
           "sort": "none"
         }
       },
-      "description": "Стоимость суток прогрессивно по диапазонам месяца: 7.46 / 8.04 / 10.86 ₽/кВт·ч. Показаны последние 180 дней (включая июль–сентябрь).",
-      "timeFrom": "180d"
+      "description": "Стоимость суток прогрессивно по диапазонам месяца: 7.46 / 8.04 / 10.86 ₽/кВт·ч. Период — из календаря сверху."
     },
     {
       "id": 24,
@@ -1033,7 +1031,7 @@
     },
     {
       "id": 25,
-      "type": "timeseries",
+      "type": "barchart",
       "title": "Энергия по месяцам",
       "datasource": {
         "type": "postgres",
@@ -1049,46 +1047,48 @@
         {
           "refId": "A",
           "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "WITH months AS (\n  SELECT generate_series(\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months',\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow'),\n    interval '1 month'\n  ) AS mon\n), s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= ((date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months') AT TIME ZONE 'Europe/Moscow')\n), m AS (\n  SELECT date_trunc('month', s.ts AT TIME ZONE 'Europe/Moscow') AS mon,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n)\n\nSELECT (months.mon AT TIME ZONE 'Europe/Moscow') AS time, round(m.kwh::numeric, 1) AS \"кВт·ч\"\nFROM months LEFT JOIN m USING (mon)\nORDER BY 1"
+          "format": "table",
+          "rawSql": "WITH months AS (\n  SELECT generate_series(\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months',\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow'),\n    interval '1 month'\n  ) AS mon\n), s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= ((date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months') AT TIME ZONE 'Europe/Moscow')\n), m AS (\n  SELECT date_trunc('month', s.ts AT TIME ZONE 'Europe/Moscow') AS mon,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n)\n\nSELECT\n  CASE extract(month FROM months.mon)\n    WHEN 1 THEN 'янв' WHEN 2 THEN 'фев' WHEN 3 THEN 'мар'\n    WHEN 4 THEN 'апр' WHEN 5 THEN 'май' WHEN 6 THEN 'июн'\n    WHEN 7 THEN 'июл' WHEN 8 THEN 'авг' WHEN 9 THEN 'сен'\n    WHEN 10 THEN 'окт' WHEN 11 THEN 'ноя' ELSE 'дек' END AS \"месяц\",\n  round(m.kwh::numeric, 1) AS \"кВт·ч\"\nFROM months LEFT JOIN m USING (mon)\nORDER BY months.mon"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "custom": {
             "fillOpacity": 85,
-            "spanNulls": false,
-            "lineInterpolation": "linear",
-            "drawStyle": "bars",
-            "lineWidth": 0,
-            "barAlignment": 0,
-            "barWidthFactor": 0.8,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
+            "lineWidth": 1,
             "gradientMode": "none"
           },
           "unit": "suffix:kWh"
-        }
+        },
+        "overrides": []
       },
       "options": {
+        "orientation": "vertical",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.9,
+        "barRadius": 0,
+        "fullHighlight": false,
+        "showValue": "never",
+        "xTickLabelRotation": -90,
+        "xTickLabelSpacing": 0,
+        "xTickLabelMaxLength": 24,
         "legend": {
+          "showLegend": true,
           "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
+          "placement": "bottom"
         },
         "tooltip": {
           "mode": "multi",
           "sort": "none"
-        }
+        },
+        "xField": "месяц"
       },
-      "description": "Расход по месяцам (МСК) за 12 месяцев. Пустой столбик = данных за месяц нет.",
-      "timeFrom": "1y"
+      "description": "Расход по месяцам (МСК) за 12 месяцев. Пустой столбик = данных за месяц нет."
     },
     {
       "id": 26,
-      "type": "timeseries",
+      "type": "barchart",
       "title": "Стоимость по месяцам",
       "datasource": {
         "type": "postgres",
@@ -1104,46 +1104,48 @@
         {
           "refId": "A",
           "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "WITH months AS (\n  SELECT generate_series(\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months',\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow'),\n    interval '1 month'\n  ) AS mon\n), s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= ((date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months') AT TIME ZONE 'Europe/Moscow')\n), m AS (\n  SELECT date_trunc('month', s.ts AT TIME ZONE 'Europe/Moscow') AS mon,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n)\n\nSELECT (months.mon AT TIME ZONE 'Europe/Moscow') AS time, round((LEAST(m.kwh, 3900)::numeric * (CASE WHEN months.mon < timestamp '2026-07-01' THEN 6.29::numeric ELSE ($tariff1::numeric) END) + GREATEST(LEAST(m.kwh, 6000) - 3900, 0)::numeric * (CASE WHEN months.mon < timestamp '2026-07-01' THEN 6.67::numeric ELSE ($tariff2::numeric) END) + GREATEST(m.kwh - 6000, 0)::numeric * (CASE WHEN months.mon < timestamp '2026-07-01' THEN 6.77::numeric ELSE ($tariff3::numeric) END)), 0) AS \"₽\"\nFROM months LEFT JOIN m USING (mon)\nORDER BY 1"
+          "format": "table",
+          "rawSql": "WITH months AS (\n  SELECT generate_series(\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months',\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow'),\n    interval '1 month'\n  ) AS mon\n), s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= ((date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months') AT TIME ZONE 'Europe/Moscow')\n), m AS (\n  SELECT date_trunc('month', s.ts AT TIME ZONE 'Europe/Moscow') AS mon,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n)\n\nSELECT\n  CASE extract(month FROM months.mon)\n    WHEN 1 THEN 'янв' WHEN 2 THEN 'фев' WHEN 3 THEN 'мар'\n    WHEN 4 THEN 'апр' WHEN 5 THEN 'май' WHEN 6 THEN 'июн'\n    WHEN 7 THEN 'июл' WHEN 8 THEN 'авг' WHEN 9 THEN 'сен'\n    WHEN 10 THEN 'окт' WHEN 11 THEN 'ноя' ELSE 'дек' END AS \"месяц\",\n  round((LEAST(m.kwh, 3900)::numeric * (CASE WHEN months.mon < timestamp '2026-10-01' THEN 6.29::numeric ELSE ($tariff1::numeric) END) + GREATEST(LEAST(m.kwh, 6000) - 3900, 0)::numeric * (CASE WHEN months.mon < timestamp '2026-10-01' THEN 6.67::numeric ELSE ($tariff2::numeric) END) + GREATEST(m.kwh - 6000, 0)::numeric * (CASE WHEN months.mon < timestamp '2026-10-01' THEN 6.77::numeric ELSE ($tariff3::numeric) END)), 0) AS \"₽\"\nFROM months LEFT JOIN m USING (mon)\nORDER BY months.mon"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "custom": {
             "fillOpacity": 85,
-            "spanNulls": false,
-            "lineInterpolation": "linear",
-            "drawStyle": "bars",
-            "lineWidth": 0,
-            "barAlignment": 0,
-            "barWidthFactor": 0.8,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
+            "lineWidth": 1,
             "gradientMode": "none"
           },
           "unit": "currencyRUB"
-        }
+        },
+        "overrides": []
       },
       "options": {
+        "orientation": "vertical",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.9,
+        "barRadius": 0,
+        "fullHighlight": false,
+        "showValue": "never",
+        "xTickLabelRotation": -90,
+        "xTickLabelSpacing": 0,
+        "xTickLabelMaxLength": 24,
         "legend": {
+          "showLegend": true,
           "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
+          "placement": "bottom"
         },
         "tooltip": {
           "mode": "multi",
           "sort": "none"
-        }
+        },
+        "xField": "месяц"
       },
-      "description": "Стоимость по месяцам прогрессивно: 7.46 / 8.04 / 10.86 ₽/кВт·ч (до 01.07.2026 — 6.29 / 6.67 / 6.77). Пустой столбик = нет данных.",
-      "timeFrom": "1y"
+      "description": "Стоимость по месяцам прогрессивно: 7.46 / 8.04 / 10.86 ₽/кВт·ч (до 01.10.2026 — 6.29 / 6.67 / 6.77). Пустой столбик = нет данных."
     },
     {
       "id": 27,
-      "type": "timeseries",
+      "type": "barchart",
       "title": "Средняя цена, ₽/кВт·ч",
       "datasource": {
         "type": "postgres",
@@ -1159,42 +1161,44 @@
         {
           "refId": "A",
           "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "WITH months AS (\n  SELECT generate_series(\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months',\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow'),\n    interval '1 month'\n  ) AS mon\n), s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= ((date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months') AT TIME ZONE 'Europe/Moscow')\n), m AS (\n  SELECT date_trunc('month', s.ts AT TIME ZONE 'Europe/Moscow') AS mon,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n)\n\nSELECT (months.mon AT TIME ZONE 'Europe/Moscow') AS time, round((LEAST(m.kwh, 3900)::numeric * (CASE WHEN months.mon < timestamp '2026-07-01' THEN 6.29::numeric ELSE ($tariff1::numeric) END) + GREATEST(LEAST(m.kwh, 6000) - 3900, 0)::numeric * (CASE WHEN months.mon < timestamp '2026-07-01' THEN 6.67::numeric ELSE ($tariff2::numeric) END) + GREATEST(m.kwh - 6000, 0)::numeric * (CASE WHEN months.mon < timestamp '2026-07-01' THEN 6.77::numeric ELSE ($tariff3::numeric) END)) / nullif(m.kwh::numeric, 0), 2) AS \"₽/кВт·ч\"\nFROM months LEFT JOIN m USING (mon)\nORDER BY 1"
+          "format": "table",
+          "rawSql": "WITH months AS (\n  SELECT generate_series(\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months',\n    date_trunc('month', now() AT TIME ZONE 'Europe/Moscow'),\n    interval '1 month'\n  ) AS mon\n), s AS (\n  SELECT e.ts,\n         (e.value #>> '{}')::double precision AS val,\n         lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n         lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '32/1/59'\n    AND e.ts >= ((date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '11 months') AT TIME ZONE 'Europe/Moscow')\n), m AS (\n  SELECT date_trunc('month', s.ts AT TIME ZONE 'Europe/Moscow') AS mon,\n         sum(s.val - s.prev_v) AS kwh\n  FROM s\n  WHERE s.prev_v IS NOT NULL AND s.ts - s.prev_ts <= interval '2 hours'\n  GROUP BY 1\n)\n\nSELECT\n  CASE extract(month FROM months.mon)\n    WHEN 1 THEN 'янв' WHEN 2 THEN 'фев' WHEN 3 THEN 'мар'\n    WHEN 4 THEN 'апр' WHEN 5 THEN 'май' WHEN 6 THEN 'июн'\n    WHEN 7 THEN 'июл' WHEN 8 THEN 'авг' WHEN 9 THEN 'сен'\n    WHEN 10 THEN 'окт' WHEN 11 THEN 'ноя' ELSE 'дек' END AS \"месяц\",\n  round((LEAST(m.kwh, 3900)::numeric * (CASE WHEN months.mon < timestamp '2026-10-01' THEN 6.29::numeric ELSE ($tariff1::numeric) END) + GREATEST(LEAST(m.kwh, 6000) - 3900, 0)::numeric * (CASE WHEN months.mon < timestamp '2026-10-01' THEN 6.67::numeric ELSE ($tariff2::numeric) END) + GREATEST(m.kwh - 6000, 0)::numeric * (CASE WHEN months.mon < timestamp '2026-10-01' THEN 6.77::numeric ELSE ($tariff3::numeric) END)) / nullif(m.kwh::numeric, 0), 2) AS \"₽/кВт·ч\"\nFROM months LEFT JOIN m USING (mon)\nORDER BY months.mon"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "custom": {
             "fillOpacity": 85,
-            "spanNulls": false,
-            "lineInterpolation": "linear",
-            "drawStyle": "bars",
-            "lineWidth": 0,
-            "barAlignment": 0,
-            "barWidthFactor": 0.8,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
+            "lineWidth": 1,
             "gradientMode": "none"
           },
           "unit": "currencyRUB"
-        }
+        },
+        "overrides": []
       },
       "options": {
+        "orientation": "vertical",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.9,
+        "barRadius": 0,
+        "fullHighlight": false,
+        "showValue": "never",
+        "xTickLabelRotation": -90,
+        "xTickLabelSpacing": 0,
+        "xTickLabelMaxLength": 24,
         "legend": {
+          "showLegend": true,
           "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
+          "placement": "bottom"
         },
         "tooltip": {
           "mode": "multi",
           "sort": "none"
-        }
+        },
+        "xField": "месяц"
       },
-      "description": "Фактическая средняя цена = стоимость / кВт·ч. При неизменном тарифе совпадает с ним; ниже/выше — если тариф менялся.",
-      "timeFrom": "1y"
+      "description": "Фактическая средняя цена = стоимость / кВт·ч. При неизменном тарифе совпадает с ним; ниже/выше — если тариф менялся."
     }
   ]
 }
