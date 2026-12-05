@@ -43,7 +43,7 @@ def test_cost_over_tariff_boundary_and_empty_month():
     clipped = generator.energy_rollup_sql("'2026-10-02 00:00+03'", "'2026-10-03 00:00+03'")
     fixture = """
 WITH events AS (
-    SELECT ts::timestamptz, 'house'::text AS house_id, '32/1/59'::text AS ga, to_jsonb(kwh) AS value
+    SELECT ts::timestamptz, 'house'::text AS house_id, '32/1/59'::text AS ga, to_jsonb(kwh) AS value, 'knx.groupwrite'::text AS type
     FROM (VALUES
         ('2026-09-01 00:00+03', 10000),
         ('2026-09-01 00:15+03', 12000),
@@ -146,4 +146,42 @@ SELECT "Показание, кВт·ч", style::jsonb->>'color' FROM ({query}) A
         "71580.40|#73BF69",
         "71580.40|#F2495C",
         "Нет показаний|#F2495C",
+    ]
+
+
+def test_recover_day_pair_only_with_a_consistent_completed_day_report():
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL to run the PostgreSQL fixture")
+    rollup = load_generator().energy_rollup_sql("'2026-11-01 00:00+03'", "'2026-11-06 00:00+03'")
+    readings = """
+        ('2026-10-31 23:59', 0), ('2026-11-01 00:00', 0), ('2026-11-01 23:59', 3880),
+        ('2026-11-02 00:00', 3880), ('2026-11-02 23:00', 3895),
+        ('2026-11-03 20:00', 3925), ('2026-11-03 23:59', 3930),
+        ('2026-11-04 00:01', 3930), ('2026-11-04 12:00', 3935),
+        ('2026-11-04 12:05', 3932), ('2026-11-04 23:59', 3940),
+        ('2026-11-05 00:01', 3940), ('2026-11-05 12:00', 7), ('2026-11-05 23:59', 3950)
+    """
+    # No report, a report smaller than the observed evening usage, and a valid report.
+    statements = ["SET TIME ZONE 'Europe/Moscow';"]
+    for report in ("NULL", "3", "18"):
+        statements.append(f"""
+WITH events AS (
+    SELECT ts::timestamptz, 'house'::text AS house_id, '32/1/59'::text AS ga, to_jsonb(kwh) AS value, 'knx.groupwrite'::text AS type
+    FROM (VALUES {readings}) AS r(ts, kwh)
+    UNION ALL
+    SELECT '2026-11-04 00:02'::timestamptz, 'house', '32/1/58', to_jsonb({report}::numeric), 'knx.groupwrite'
+)
+SELECT day, day_kwh, day_source, round(day_tier1_rub, 2), round(day_tier2_rub, 2), month_kwh
+FROM ({rollup}) days WHERE day BETWEEN '2026-11-02' AND '2026-11-05' ORDER BY day;
+""")
+    result = subprocess.run(
+        [*shlex.split(command), "-qXAt", "-v", "ON_ERROR_STOP=1"],
+        input="\n".join(statements), text=True, capture_output=True, check=True,
+    )
+    without_split = ["2026-11-02|||||3950", "2026-11-03|||||3950"]
+    corrections = ["2026-11-04|10|3|0.00|80.40|3950", "2026-11-05|||||3950"]
+    assert result.stdout.splitlines() == (without_split + corrections) * 2 + [
+        "2026-11-02|32|1|149.20|96.48|3950", "2026-11-03|18|2|0.00|144.72|3950",
+        *corrections,
     ]

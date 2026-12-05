@@ -731,9 +731,9 @@ ENERGY_TARIFFS = (
     ("2026-10-01", "2027-01-01", "7.46", "8.04", "10.86"),
 )
 ENERGY_VALUE = "(e.value #>> '{}')::numeric"
-ENERGY_FILTER = f"""e.house_id = 'house' AND e.ga = '{ENERGY_METER_GA}'
-    AND jsonb_typeof(e.value) IN ('number', 'string')
-    AND (e.value #>> '{{}}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'"""
+ENERGY_NUMERIC = """jsonb_typeof(e.value) IN ('number', 'string')
+    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'"""
+ENERGY_FILTER = f"e.house_id = 'house' AND e.ga = '{ENERGY_METER_GA}' AND {ENERGY_NUMERIC}"
 
 
 def energy_tariffs_cte():
@@ -766,8 +766,8 @@ def energy_rollup_sql(start="$__timeFrom()", stop="$__timeTo()"):
     """Compute full monthly totals and the daily change in cumulative charges.
 
     Start at the first intersecting Moscow month. The caller applies the visible
-    window after the charge computation. Short boundary deltas use the later
-    reading's day. A long gap inside one month still contributes to that month.
+    window after the charge computation. For short intervals inside a month,
+    use the observation nearest midnight. Long gaps still count toward the month.
     """
     zone = ENERGY_TIMEZONE
     daily_tiers_sql = ",\n       ".join(
@@ -802,21 +802,69 @@ samples AS (
     SELECT *, local_ts::date AS day, date_trunc('month', local_ts)::date AS month,
            local_ts - previous_ts > interval '2 hours' AS gap
     FROM pairs
-), day_totals AS (
+), raw_days AS (
     SELECT d.day, d.month, min(local_ts) AS first_sample, max(local_ts) AS last_sample,
            sum(reading - previous) FILTER (
                WHERE NOT gap OR date_trunc('month', previous_ts)::date = d.month
-           ) AS kwh,
+           ) AS raw_kwh,
+           sum(reading - previous) FILTER (
+               WHERE NOT gap AND reading >= previous AND previous_ts::date < d.day
+                 AND date_trunc('month', previous_ts)::date = d.month
+                 AND local_ts - d.day::timestamp < d.day::timestamp - previous_ts
+           ) AS before_midnight,
+           max(greatest(reading, previous)) - min(least(reading, previous)) AS reading_span,
            bool_or(reading < previous) AS correction
     FROM deltas d CROSS JOIN bounds b
     WHERE d.local_ts >= b.first_month
     GROUP BY d.day, d.month
+), day_totals AS (
+    SELECT d.*, raw_kwh - coalesce(before_midnight, 0)
+              + coalesce(lead(before_midnight) OVER (PARTITION BY month ORDER BY day), 0) AS kwh
+    FROM raw_days d
+), midnight_gaps AS (
+    SELECT day, month, previous_ts, reading, previous FROM deltas
+    WHERE gap AND day <> previous_ts::date
 ), uncertain_days AS (
-    SELECT touched.day, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month
-    FROM deltas d
+    SELECT touched.day, count(*) AS gaps, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month
+    FROM midnight_gaps d
     CROSS JOIN LATERAL unnest(ARRAY[d.day, d.previous_ts::date]) AS touched(day)
-    WHERE d.gap AND d.day <> d.previous_ts::date
     GROUP BY touched.day
+), reported_days AS (
+    -- LogicMachine publishes the completed day near midnight. Later repeats
+    -- (e.g. a reconnect) do not identify a new completed day.
+    SELECT (e.ts AT TIME ZONE '{zone}')::date - 1 AS day, min({ENERGY_VALUE}) AS kwh
+    FROM events e CROSS JOIN bounds b
+    WHERE e.house_id = 'house' AND e.ga = '32/1/58' AND e.type = 'knx.groupwrite' AND {ENERGY_NUMERIC}
+      AND e.ts >= (b.first_month AT TIME ZONE '{zone}')
+      AND e.ts < LEAST((b.end_local + interval '15 minutes') AT TIME ZONE '{zone}', now())
+      AND (e.ts AT TIME ZONE '{zone}')::time < time '00:15'
+    GROUP BY 1 HAVING min({ENERGY_VALUE}) = max({ENERGY_VALUE})
+), split_gaps AS (
+    -- Raw deltas currently book the entire gap to its later day. Only move
+    -- the part corroborated by a completed daily report and both outer ends.
+    SELECT l.day AS left_day, r.day AS right_day, x.transfer, lr.kwh IS NOT NULL AS reported_left
+    FROM midnight_gaps g
+    JOIN day_totals l ON l.day = g.previous_ts::date
+    JOIN day_totals r ON r.day = g.day
+    JOIN uncertain_days ul ON ul.day = l.day AND ul.gaps = 1
+    JOIN uncertain_days ur ON ur.day = r.day AND ur.gaps = 1
+    LEFT JOIN reported_days lr ON lr.day = l.day
+    LEFT JOIN reported_days rr ON rr.day = r.day
+    CROSS JOIN LATERAL (SELECT coalesce(lr.kwh - l.kwh, r.kwh - rr.kwh) AS transfer) x
+    WHERE r.day = l.day + 1 AND l.month = r.month
+      AND l.first_sample <= l.day + interval '2 hours'
+      AND r.last_sample >= r.day + interval '1 day' - interval '2 hours'
+      AND NOT l.correction AND NOT r.correction
+      AND x.transfer BETWEEN 0 AND g.reading - g.previous
+), adjustments AS (
+    SELECT side.day, max(side.transfer) AS transfer, max(side.end_shift) AS end_shift,
+           max(side.source) AS source
+    FROM split_gaps
+    CROSS JOIN LATERAL (VALUES
+        (left_day, transfer, transfer, CASE WHEN reported_left THEN 2 ELSE 1 END),
+        (right_day, -transfer, 0, CASE WHEN reported_left THEN 1 ELSE 2 END)
+    ) AS side(day, transfer, end_shift, source)
+    GROUP BY side.day HAVING count(*) = 1
 ), calendar AS (
     SELECT series::date AS day, date_trunc('month', series)::date AS month,
            b.current_local
@@ -825,9 +873,10 @@ samples AS (
         interval '1 day'
     ) AS series
 ), totals AS (
-    SELECT c.*, d.kwh, d.first_sample, d.last_sample, d.correction,
+    SELECT c.*, d.kwh, d.raw_kwh, d.reading_span,
+           d.first_sample, d.last_sample, d.correction,
            u.day IS NOT NULL AS uncertain,
-           sum(d.kwh) OVER chronological AS cumulative_kwh,
+           sum(d.kwh) OVER chronological AS raw_cumulative,
            sum(d.kwh) OVER by_month AS net_month_kwh,
            min(d.first_sample) OVER by_month AS first_month_sample,
            max(d.last_sample) OVER by_month AS last_month_sample,
@@ -838,14 +887,17 @@ samples AS (
     WINDOW by_month AS (PARTITION BY c.month),
            chronological AS (PARTITION BY c.month ORDER BY c.day ROWS UNBOUNDED PRECEDING)
 ), quality AS (
-    SELECT t.*, CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,
-           CASE WHEN NOT uncertain AND NOT coalesce(correction, false) AND kwh >= 0
+    SELECT t.*, a.source, raw_cumulative + coalesce(a.end_shift, 0) AS cumulative_kwh,
+           CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,
+           CASE WHEN a.source IS NOT NULL THEN kwh + a.transfer
+                WHEN NOT uncertain AND (NOT correction OR raw_kwh = reading_span) AND kwh >= 0
                      AND first_sample <= day + interval '2 hours'
                      AND last_sample >= LEAST(day + interval '1 day', current_local) - interval '2 hours'
                 THEN kwh END AS day_kwh
-    FROM totals t
+    FROM totals t LEFT JOIN adjustments a USING (day)
 )
 SELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3,
+       coalesce(source, CASE WHEN correction AND day_kwh IS NOT NULL THEN 3 END) AS day_source,
        CASE WHEN day_kwh IS NOT NULL THEN
            ({energy_charge_sql("cumulative_kwh")}) - ({energy_charge_sql("cumulative_kwh - day_kwh")})
        END AS day_rub,
@@ -1214,7 +1266,7 @@ SELECT visible.start_time + (visible.end_time - visible.start_time) / 2 AS "time
        d.day_tier1_rub AS "Диапазон 1", d.day_tier2_rub AS "Диапазон 2",
        d.day_tier3_rub AS "Диапазон 3", round(d.day_kwh, 2) AS "Расход",
        round(d.day_rub / nullif(d.day_kwh, 0), 2) AS "Средняя ставка",
-       round(d.day_rub, 2) AS "Всего за день"
+       round(d.day_rub, 2) AS "Всего за день", d.day_source AS "Источник"
 FROM ({rollup}) AS d
 CROSS JOIN LATERAL (
     SELECT GREATEST(d.day::timestamp AT TIME ZONE '{ENERGY_TIMEZONE}', $__timeFrom()::timestamptz) AS start_time,
@@ -1225,7 +1277,7 @@ CROSS JOIN LATERAL (
     daily["description"] = (
         "Столбцы показывают стоимость за сутки по МСК с разбивкой по тарифным диапазонам; "
         "линия показывает расход по правой оси. За сегодня показана оценка по текущее время. "
-        "При неполных показаниях остаётся пропуск."
+        "При восстановлении суток подсказка указывает источник. Если распределение неизвестно, остаётся пропуск."
     )
     daily["fieldConfig"] = {
         "defaults": {
@@ -1249,7 +1301,7 @@ CROSS JOIN LATERAL (
             {"id": "custom.axisPlacement", "value": "right"},
         ]}],
     }
-    for label, unit in (("Средняя ставка", "suffix: ₽/кВт·ч"), ("Всего за день", "suffix: ₽")):
+    for label, unit in (("Средняя ставка", "suffix: ₽/кВт·ч"), ("Всего за день", "suffix: ₽"), ("Источник", "none")):
         daily["fieldConfig"]["overrides"].append({
             "matcher": {"id": "byName", "options": label},
             "properties": [
@@ -1263,6 +1315,14 @@ CROSS JOIN LATERAL (
                 {"id": "custom.hideFrom", "value": {"viz": False, "legend": True, "tooltip": False}},
             ],
         })
+        if label == "Источник":
+            daily["fieldConfig"]["overrides"][-1]["properties"].append({
+                "id": "mappings", "value": [{"type": "value", "options": {
+                    "1": {"text": "Оценка по остатку за двое суток"},
+                    "2": {"text": "Суточный итог контроллера"},
+                    "3": {"text": "Разность крайних показаний"},
+                }}],
+            })
     daily["options"] = {
         "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"},
         "tooltip": {"mode": "multi", "sort": "none", "hideZeros": True},
