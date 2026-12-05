@@ -972,25 +972,25 @@ FROM houses WHERE house_id = 'house'""".strip(),
         description="ON, только если контроллер online и last_seen не старше 3 минут.",
     ))
     panels.append(on_off_stat(
-        "Авто ТП", 3, y, 3, 4,
+        "Авто ТП", 3, y, 4, 4,
         f"""SELECT cs.ts AS time, {CS_BOOL} AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '1/7/1'""".strip(),
         description="GA 1/7/1 — автобалансировка тёплых полов.",
     ))
     panels.append(stat(
-        "Улица", 6, y, 3, 4,
+        "Улица", 7, y, 3, 4,
         f"""SELECT cs.ts AS time, {CS_NUM} AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '32/5/1'""".strip(),
         unit="celsius", decimals=1, color_mode="none",
     ))
-    meter = meter_stat("Счётчик", 9, y, 5, 4)
+    meter = meter_stat("Счётчик", 10, y, 5, 4)
     meter["options"]["colorMode"] = "none"
     meter["fieldConfig"]["defaults"]["unit"] = "suffix: кВт·ч"
     panels.append(meter)
     panels.append(stat(
-        "Обновлён · МСК", 14, y, 5, 4,
+        "Обновлён · МСК", 15, y, 5, 4,
         f"""SELECT to_char(cs.ts AT TIME ZONE '{ENERGY_TIMEZONE}', 'DD.MM HH24:MI') AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '{METER_TOTAL_GA}'""".strip(),
@@ -999,7 +999,7 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{METER_TOTAL_GA}'""".strip(),
         description="Время последнего полученного показания счётчика 32/1/59.",
     ))
     panels.append(stat(
-        "Свет включён, шт", 19, y, 5, 4,
+        "Свет включён", 20, y, 4, 4,
         f"""SELECT now() AS time, count(*) AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} LIKE '1/2/%'

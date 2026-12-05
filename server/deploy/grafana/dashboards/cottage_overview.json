@@ -375,7 +375,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 3,
+        "w": 4,
         "x": 3,
         "y": 8
       },
@@ -435,7 +435,7 @@
       "gridPos": {
         "h": 4,
         "w": 3,
-        "x": 6,
+        "x": 7,
         "y": 8
       },
       "targets": [
@@ -477,7 +477,7 @@
       "gridPos": {
         "h": 4,
         "w": 5,
-        "x": 9,
+        "x": 10,
         "y": 8
       },
       "targets": [
@@ -520,7 +520,7 @@
       "gridPos": {
         "h": 4,
         "w": 5,
-        "x": 14,
+        "x": 15,
         "y": 8
       },
       "targets": [
@@ -556,15 +556,15 @@
     {
       "id": 13,
       "type": "stat",
-      "title": "Свет включён, шт",
+      "title": "Свет включён",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
         "h": 4,
-        "w": 5,
-        "x": 19,
+        "w": 4,
+        "x": 20,
         "y": 8
       },
       "targets": [
