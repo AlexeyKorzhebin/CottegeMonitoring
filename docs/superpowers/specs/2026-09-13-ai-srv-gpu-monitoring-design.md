@@ -180,8 +180,8 @@ Zigbee-ветка `grp.update` для JSON и `grp.checkupdate` для сыры�
 ## 11. Deploy LM
 
 1. Залить и один раз выполнить `create-ai-srv-objects.lua`.
-2. Залить обновлённый `mqtt_listen` в scripting id 4 (FTP + `.lp` `db:update`, как watchdog).
-3. Перезапустить resident 4 (нужен живой SSH `lm_estate` или HTTP-рестарт; если SSH ключ не принимает — `.lp`/ручной respawn, не оставлять старый процесс).
+2. Обновить `mqtt_listen` id 4 через [защищённый entrypoint](../../../specs/002-logicmachine-mqtt-client/quickstart.md#resident-mqtt_listen-id4): `python3 deploy/lm-resident-update.py` (official scripting UI, harness и rollback).
+3. Дождаться завершения команды. При изменении кода она сама перезапускает обработчик и проверяет поступление новых измерений.
 4. Не рестартовать cottage-monitoring daemon без нужды: новые GA подхватит schema/groupwrite.
 
 Пароли LM только из `secrets/lm.env`. Dump-скрипты с LM после работы удалять.

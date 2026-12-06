@@ -1,5 +1,10 @@
 import importlib.util
 import json
+import os
+import shlex
+import subprocess
+
+import pytest
 from pathlib import Path
 
 
@@ -158,7 +163,7 @@ def test_outlet_latest_identifies_actual_measurement_age() -> None:
         panel = next(p for p in mod.ai_srv()["panels"] if p.get("title") == title)
         sql = panel["targets"][0]["rawSql"]
         assert ga in sql and "FROM events e" in sql
-        assert "устарело" in sql and "to_char(e.ts" in sql
+        assert "устарело" in sql and "to_char(c.last_ts" in sql
         assert "current_state" not in sql
 
 
@@ -208,3 +213,51 @@ def test_host_sentinel_is_null_and_sparse_hold_stops_at_offline():
     assert "avg(CASE WHEN" in sql and ">= 0 THEN" in sql
     assert "offline.ts > z.ts AND offline.ts <= b.t0" in sql
     assert "offline.ts > z.ts AND offline.ts <= b.t1" in sql
+
+
+def test_plug_status_shared_query_and_panel_ids():
+    mod = _load_generate_dashboards()
+    sql = mod.AI_PLUG_FRESHNESS_SQL
+    assert not sql.endswith(";")
+    for fragment in ("e.device_id = 'lm-main'", "e.house_id = 'house'",
+                     "'knx.groupwrite', 'knx.groupresponse'", "e.ts <= now()",
+                     "jsonb_typeof(e.value) = 'number'", "::numeric >= 0",
+                     "interval '10 minutes'", "last_ts IS NULL"):
+        assert fragment in sql
+    dash = mod.ai_srv()
+    status = next(p for p in dash["panels"] if p["title"] == "Измерения розетки AI-SRV")
+    host_status = next(p for p in dash["panels"] if p["title"] == "Данные")
+    assert status["id"] == 27
+    assert status["gridPos"]["y"] == host_status["gridPos"]["y"]
+    assert status["options"]["colorMode"] == "background"
+    labels = status["fieldConfig"]["defaults"]["mappings"][0]["options"]
+    assert labels["0"]["color"] == "green"
+    assert all(labels[str(n)]["color"] == "red" for n in range(1, 5))
+    assert sql in status["targets"][0]["rawSql"]
+    attention = next(p for p in mod.overview()["panels"] if p["title"] == "Что требует внимания")
+    assert sql in attention["targets"][0]["rawSql"]
+    assert "Europe/Moscow" in attention["targets"][0]["rawSql"]
+    assert next(p for p in dash["panels"] if p["title"] == "Online")["id"] == 3
+
+
+def test_plug_freshness_postgres_fixtures():
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL to run PostgreSQL fixture")
+    mod = _load_generate_dashboards()
+    fixture = """WITH events(house_id, device_id, ga, type, ts, value, id) AS (SELECT *, row_number() OVER () FROM (VALUES
+      ('house','lm-main','35/1/20','knx.groupwrite',now()-interval '1 minute','0'::jsonb),
+      ('house','other','35/1/20','knx.groupwrite',now()-interval '1 minute','99'::jsonb),
+      ('house','lm-main','35/1/21','knx.groupresponse',now()-interval '11 minutes','1'::jsonb),
+      ('house','lm-main','35/1/21','knx.groupwrite',now()+interval '1 minute','2'::jsonb),
+      ('house','lm-main','35/1/21','knx.groupwrite',now(),'-1'::jsonb),
+      ('house','lm-main','35/1/21','snapshot',now(),'3'::jsonb),
+      ('house','other','35/1/21','knx.groupwrite',now(),'3'::jsonb),
+      ('other','lm-main','35/1/21','knx.groupwrite',now(),'3'::jsonb),
+      ('house','lm-main','35/1/22','knx.groupwrite',now(),'"invalid"'::jsonb),
+      ('house','lm-main','35/1/23','knx.groupresponse',now()-interval '1 minute','2'::jsonb)
+    ) rows) """
+    sql = fixture + f"SELECT ga, is_stale, last_ts IS NULL, coalesce(last_value::text, 'null') FROM ({mod.AI_PLUG_FRESHNESS_SQL}) q ORDER BY ga;"
+    result = subprocess.run([*shlex.split(command), "-XqAt", "-v", "ON_ERROR_STOP=1"],
+                            input=sql, text=True, capture_output=True, check=True)
+    assert result.stdout.strip().splitlines() == ["35/1/20|f|f|0", "35/1/21|t|f|1", "35/1/22|t|t|null", "35/1/23|f|f|2"]

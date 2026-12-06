@@ -140,7 +140,7 @@ If current mqtt_listen only maps flat keys: add a small JSON handler for these t
 - Modify: `specs/002-logicmachine-mqtt-client/quickstart.md`
 - Modify: `specs/002-logicmachine-mqtt-client/research.md` (short R-XXX: group `Ceiling_lamps_tima`, GA table, sync LWW)
 
-- [ ] **Step 1: Quickstart** — GA table, z2m names, deploy order: create objects → mqtt_listen FTP+respawn id4 → merge zigbee_send → install event script → tag relays → manual test §9 of design.
+- [ ] **Step 1: Quickstart** — GA table, z2m names, deploy order: create objects → mqtt_listen id4 через [защищённый entrypoint](../../../specs/002-logicmachine-mqtt-client/quickstart.md#resident-mqtt_listen-id4) → merge zigbee_send → install event script → tag relays → manual test §9 of design.
 
 - [ ] **Step 2: Commit** `Document Zigbee ceiling light params ops in LM quickstart.`
 

@@ -628,7 +628,7 @@ FTP `create-ai-srv-objects.lua` to `data/cottage-monitoring/`, `.lp` that `dofil
 
 - [ ] **Step 3: Update scripting id 4 and restart resident**
 
-Same pattern as `deploy/lm-watchdog-update.sh` but `ID=4` and source `cm-client/scripts/mqtt_listen.lua`. Find PID: `ps w | grep scripting-resident`. Restart that resident id (not 73). If SSH `lm_estate` fails, try `ssh -i ~/.ssh/id_ed25519_lm_estate root@192.168.100.130`. After restart, LM log should show mqtt connect; `35/1/2` not stuck at nil if cooler-mqtt is online.
+Актуальный порядок для resident id=4: [защищённый entrypoint mqtt_listen](../../../specs/002-logicmachine-mqtt-client/quickstart.md#resident-mqtt_listen-id4), `python3 deploy/lm-resident-update.py`. Старый FTP/db:update/respawn-паттерн заменён official scripting Save/status с Lua harness, проверкой сохранения подписок, backup и rollback. `lm-watchdog-update.sh 4` запрещён.
 
 - [ ] **Step 4: Deploy Grafana**
 

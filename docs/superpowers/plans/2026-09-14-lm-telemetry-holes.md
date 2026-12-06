@@ -486,7 +486,7 @@ Facts to record:
 - Holes: `grp.update` flood, `event_sleep` in handler, silent throttle, `force_export` unread, `snapshot_interval=0`, only `groupwrite`.
 - Fix: checkupdate+15s AI-SRV; daemon 1.1.4 groupresponse, snapshot 300s, throttle 0, counted drops, force_export.
 
-- [ ] **Step 2: quickstart 002** — config defaults table: snapshot 300, throttle 0, event_sleep 0. Note: after daemon deploy run `apply_lowload.lp` (now heal) + restart; then «Выгрузить в MQTT» or wait ≤300s. Update `mqtt_listen` id=4 the same way as AI-SRV plan (FTP + `db:update` + respawn).
+- [ ] **Step 2: quickstart 002** — config defaults table: snapshot 300, throttle 0, event_sleep 0. Note: after daemon deploy run `apply_lowload.lp` (now heal) + restart; then «Выгрузить в MQTT» or wait ≤300s. Для `mqtt_listen` id=4 использовать [защищённый entrypoint](../../../specs/002-logicmachine-mqtt-client/quickstart.md#resident-mqtt_listen-id4).
 
 - [ ] **Step 3: config-schema.md** example JSON: `"snapshot_interval": 300`, `"throttle": 0`, `"event_sleep": 0`. Document throttle 0 default.
 
@@ -520,7 +520,8 @@ From repo root, after the branch is green:
 # curl apply_lowload.lp (admin)
 ./deploy/lm-apps.sh start
 ./deploy/lm-apps.sh health
-# mqtt_listen id=4: same FTP+db:update+respawn pattern as AI-SRV
+# mqtt_listen id=4: guarded official scripting UI entrypoint
+python3 deploy/lm-resident-update.py
 # then export_mqtt / wait snapshot; confirm kitchen 1/2/7 current_state matches LM
 ```
 

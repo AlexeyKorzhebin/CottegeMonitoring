@@ -13,6 +13,9 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SOURCE_DIR="$PROJECT_ROOT/cm-client"
 SECRETS_FILE="${LM_SECRETS_FILE:-$PROJECT_ROOT/secrets/lm.env}"
 
+# The mirror includes the resident source. Reject a broken subscription before uploading any files.
+python3 "$SCRIPT_DIR/lm-resident-update.py" --check-only
+
 if [ -f "$SECRETS_FILE" ]; then
   # shellcheck disable=SC1090
   set -a

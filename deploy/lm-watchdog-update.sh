@@ -11,6 +11,24 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SECRETS_FILE="${LM_SECRETS_FILE:-$PROJECT_ROOT/secrets/lm.env}"
 WD_SRC="$PROJECT_ROOT/cm-client/scripts/watchdog-resident.lua"
 RESIDENT_ID="${1:-73}"
+if [[ ! "$RESIDENT_ID" =~ ^[0-9]+$ ]] || [ "$#" -gt 1 ]; then
+  echo "resident_id должен быть положительным десятичным числом" >&2
+  exit 2
+fi
+# Normalize without arithmetic/overflow or interpreting leading zero as octal.
+RESIDENT_ID="$(printf '%s' "$RESIDENT_ID" | sed 's/^0*//')"
+if [ -z "$RESIDENT_ID" ]; then
+  echo "resident_id должен быть положительным десятичным числом" >&2
+  exit 2
+fi
+if [ "$RESIDENT_ID" = "4" ]; then
+  echo "Для mqtt_listen id=4: python3 deploy/lm-resident-update.py (сначала --dry-run)." >&2
+  exit 2
+fi
+if [ "${#RESIDENT_ID}" -gt 9 ]; then
+  echo "resident_id вне допустимого диапазона" >&2
+  exit 2
+fi
 REMOTE_WD="cm_wd_new.lua"
 REMOTE_UPD="cm_script_update.lp"
 

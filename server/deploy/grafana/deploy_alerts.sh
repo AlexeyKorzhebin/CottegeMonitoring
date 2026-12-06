@@ -6,6 +6,23 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 
+deploy_plug_alert() (
+  set -euo pipefail
+  sql_file=$(ssh elion 'mktemp /tmp/cottage-plug-sql.XXXXXXXX')
+  trap 'ssh elion "rm -f -- $sql_file"' EXIT
+  scp -q "$ROOT/ai_plug_freshness.sql" "elion:$sql_file"
+  ssh elion "sudo -n python3 - --plug-sql $sql_file" < "$ROOT/deploy_event_freshness.py"
+)
+
+if [[ $# == 1 && $1 == --plug-only ]]; then
+  deploy_plug_alert
+  exit
+fi
+if (( $# )); then
+  echo "Usage: $0 [--plug-only]" >&2
+  exit 2
+fi
+
 echo "== deploy cottage Grafana Telegram alerts to elion =="
 ssh elion 'bash -s' <<'REMOTE'
 set -euo pipefail
@@ -308,3 +325,4 @@ echo "OK: cottage alerts deployed (house-stale + lm-load15-high)"
 REMOTE
 
 ssh elion 'sudo -n python3 -' < "$ROOT/deploy_event_freshness.py"
+deploy_plug_alert

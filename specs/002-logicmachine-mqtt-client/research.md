@@ -623,7 +623,7 @@ Grafana / `list_lights` / skip_unchanged остаются на status `1/2/*`. F
 
 ### Операционно после деплоя
 
-`apply_lowload.lp` + restart daemon; «Выгрузить в MQTT» или ≤300 с snapshot. `mqtt_listen` id=4 — FTP + `db:update` + respawn (как watchdog, id **4**, не 73). Проверка: LM `1/2/3`,`1/2/7` = `current_state`; `35/1/*` << 5500/h; `dropped_throttle` = 0.
+`apply_lowload.lp` + restart daemon; «Выгрузить в MQTT» или ≤300 с snapshot. `mqtt_listen` id=4 — [штатный защищённый entrypoint](quickstart.md#resident-mqtt_listen-id4), `python3 deploy/lm-resident-update.py` (старый FTP/db:update/respawn-паттерн заменён). Проверка: LM `1/2/3`,`1/2/7` = `current_state`; `35/1/*` << 5500/h; `dropped_throttle` = 0.
 
 ## R-029: Zigbee checkupdate stale → floor fallback heats (2026-09-16)
 

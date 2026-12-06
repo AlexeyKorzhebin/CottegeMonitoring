@@ -145,6 +145,16 @@ Example: `server/deploy/telegram.env.example`. Fallback: OpenClaw gateway proces
 Creates contact point `cottage-telegram`, route `team=cottage`, alerts:
 - **Cottage house offline or stale**
 - **Cottage LM load15 high** (`34/1/8` > 2.0 for 10m → Telegram warning)
+- **Розетка AI-SRV — телеметрия** проверяет мощность, ток, напряжение и энергию по отдельности раз в минуту.
+  Порог — 10 минут без действительного измерения от `lm-main`. Запаздывающие каналы видны в Overview
+  и в уведомлении `cottage-telegram`. При возобновлении передачи Grafana закрывает предупреждение.
+  Плашка в верхнем ряду AI-SRV открывает список причин в Overview.
+
+Для обновления только правила розетки через существующий контакт Telegram:
+
+```bash
+./server/deploy/grafana/deploy_alerts.sh --plug-only
+```
 
 ## Notes
 

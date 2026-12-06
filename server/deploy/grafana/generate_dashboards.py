@@ -8,6 +8,7 @@ from pathlib import Path
 
 DS = {"type": "postgres", "uid": "cottage-monitoring-pg"}
 OUT = Path(__file__).resolve().parent / "dashboards"
+AI_PLUG_FRESHNESS_SQL = (Path(__file__).resolve().parent / "ai_plug_freshness.sql").read_text(encoding="utf-8").strip()
 
 NUM = "(e.value #>> '{}')::double precision"
 BOOL01 = "CASE WHEN lower(e.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END"
@@ -1387,6 +1388,11 @@ FROM (VALUES {batteries}) b(name, ga)
 LEFT JOIN current_state cs ON cs.house_id = 'house' AND {CS_JOIN} = b.ga
 WHERE CASE WHEN jsonb_typeof(cs.value) = 'number' THEN (cs.value #>> '{{}}')::numeric < 20 ELSE true END
 UNION ALL
+SELECT 'Розетка AI-SRV', 'Нет свежих измерений: ' || string_agg(
+  channel || ' (' || coalesce(to_char(last_ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК', 'нет измерений') || ')', ', ' ORDER BY ga),
+  '/grafana/d/cottage-ai-srv/'
+FROM ({AI_PLUG_FRESHNESS_SQL}) plug WHERE is_stale HAVING count(*) > 0
+UNION ALL
 SELECT 'Электроэнергия', coalesce(status, 'Нет данных') || CASE WHEN kwh IS NOT NULL AND rub IS NULL THEN ' · Тариф не задан' ELSE '' END,
        '/grafana/d/cottage-energy/'
 FROM ({energy_current_month_sql()}) m
@@ -1495,7 +1501,7 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} LIKE '1/2/%'
     ))
     panels.append(_overview_linked_table(
         "Что требует внимания", 12, y, 12, 8, _overview_attention_sql(),
-        "Проверки: доступность контроллера (3 мин), физическая температура пола ≥28 °C, батарейки <20% или без заряда, качество месячного расчёта. Давность KNX не доказывает отсутствие связи Zigbee.",
+        "Проверки: доступность контроллера (3 мин), физическая температура пола ≥28 °C, батарейки <20% или без заряда, качество месячного расчёта, измерения розетки AI-SRV (10 мин). Давность KNX не доказывает отсутствие связи Zigbee.",
     ))
     y += 8
 
@@ -2737,13 +2743,13 @@ GROUP BY 1 ORDER BY 1
 
 
 def _ai_plug_latest_sql(ga: str, unit: str) -> str:
-    """Last known reading with its actual event date and explicit freshness."""
+    """Use the same accepted event and ten-minute threshold as the plug status."""
     return f"""
-SELECT coalesce((SELECT ({NUM})::text || ' {unit} · ' ||
-  to_char(e.ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК · ' ||
-  CASE WHEN e.ts < now() - interval '2 hours' THEN 'устарело' ELSE 'измерение' END
-FROM events e WHERE e.house_id = 'house' AND e.ga = '{ga}'
-ORDER BY e.ts DESC LIMIT 1), 'нет измерений') AS value
+SELECT coalesce((SELECT (c.last_value #>> '{{}}') || ' {unit} · ' ||
+  to_char(c.last_ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК · ' ||
+  CASE WHEN c.is_stale THEN 'устарело' ELSE 'измерение' END
+FROM ({AI_PLUG_FRESHNESS_SQL}) c
+WHERE c.ga = '{ga}'), 'нет измерений') AS value
 """.strip()
 
 
@@ -2921,7 +2927,7 @@ def ai_srv():
         elif panel.get("title") in ("Температура", "RPM", "PWM"):
             panel["gridPos"].update({"x": {"Температура": 0, "RPM": 8, "PWM": 16}[panel["title"]], "y": y + 3, "w": 8, "h": 4})
     panels.append(stat(
-        "Данные", 12, y, 12, 3, _ai_srv_online_sql(), decimals=0,
+        "Данные", 12, y, 6, 3, _ai_srv_online_sql(), decimals=0,
         text_mode="value", graph_mode="none", reduce_fields="/^value$/",
         mappings=[{"type": "value", "options": {
             "1": {"text": "Актуальны", "color": "green", "index": 0},
@@ -3115,7 +3121,7 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
                 reduce_fields="/^value$/",
                 description=(
                     f"GA {ga} — последнее настоящее событие розетки AI-SRV_Switcher. "
-                    "Дата снимка current_state не является датой измерения. "
+                    "Событие lm-main не старше 10 минут считается свежим; ноль допустим. Дата снимка current_state не является датой измерения. "
                     "Не путать с мощностью GPU 35/1/10."
                 ),
             )
@@ -3261,13 +3267,32 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
             "properties": [{"id": "unit", "value": "celsius"}, {"id": "mappings", "value": AI_MISSING_NUM_MAPPINGS}],
         }]}))
 
-    return dashboard(
+    # Allocate the new ID last so all previously saved panel links still work.
+    host_status = next(i for i, p in enumerate(panels) if p["title"] == "Данные")
+    status = stat(
+        "Измерения розетки AI-SRV", 18, panels[host_status]["gridPos"]["y"], 6, 3,
+        f"SELECT count(*) FILTER (WHERE is_stale) AS value FROM ({AI_PLUG_FRESHNESS_SQL}) channels",
+        decimals=0, graph_mode="none", text_mode="value", color_mode="background",
+        mappings=[{"type": "value", "options": {
+            str(i): {"text": label, "color": "red" if i else "green", "index": i}
+            for i, label in enumerate(("Поступают", "Задержка · 1 из 4", "Задержка · 2 из 4",
+                                       "Задержка · 3 из 4", "Нет данных 10 мин"))
+        }}],
+        description="Поступление мощности, тока, напряжения и энергии за последние 10 минут.",
+    )
+    status["fieldConfig"]["defaults"]["links"] = [{
+        "title": "Что требует внимания", "url": "/grafana/d/cottage-overview/?viewPanel=12",
+    }]
+    panels.append(status)
+    result = dashboard(
         "Cottage — AI-SRV",
         "cottage-ai-srv",
         panels,
         ["cottage", "gpu", "ai-srv"],
         refresh="30s",
     )
+    panels.insert(host_status + 1, panels.pop())
+    return result
 
 
 def main() -> None:

@@ -209,7 +209,7 @@ WinSCP: протокол **SFTP** (не SCP), ключ `.ppk`. Включить 
 ./deploy/lm-apps.sh health      # mqtt_connected, last_event_age
 ```
 
-После деплоя daemon (R-028): `apply_lowload.lp` (heal: throttle=0, event_sleep=0, snapshot_interval=300) + restart; затем «Выгрузить в MQTT» или ≤300 с. Resident **`mqtt_listen` id=4** отдельно — FTP + `db:update` + respawn (раздел AI-SRV ниже).
+После деплоя daemon (R-028): `apply_lowload.lp` (heal: throttle=0, event_sleep=0, snapshot_interval=300) + restart; затем «Выгрузить в MQTT» или ≤300 с. Resident **`mqtt_listen` id=4** отдельно — [защищённый entrypoint](#resident-mqtt_listen-id4), daemon его не обновляет.
 
 Один файл daemon без полного mirror:
 
@@ -235,6 +235,8 @@ bye
 ./deploy/lm-watchdog-update.sh 73   # явный id
 ```
 
+Для id=4 используйте следующий раздел: передача `4` (включая `04`) останавливается до чтения секретов и загрузки файлов. Остальные положительные десятичные id поддерживаются; по умолчанию — 73.
+
 Скрипт: FTP → `cm_wd_new.lua` + одноразовый `cm_script_update.lp` → `db:update('scripting', …)` → удаление stale `/var/run/gs-resident-73.pid` → spawn `lua /lib/genohm-scada/core/scripting-resident.lua 73`.
 
 **Важно:** LM **не** пересоздаёт убитый resident-процесс сам (только при reboot). После `kill` без respawn watchdog молчит, хотя код в БД уже новый.
@@ -246,6 +248,47 @@ bye
 ssh root@192.168.100.130 "ps w | grep scripting-resident"
 ```
 
+### Resident mqtt_listen id=4
+
+Штатный entrypoint — `python3 deploy/lm-resident-update.py`. Он работает через аутентифицированные официальные `/scada-main/main/editor`, `/scripting/save` и `/scripting/status`, как Scripting UI. Save пересобирает исполняемую версию; status останавливает и снова включает resident. FTP helpers, `db:update`, ручная запись bytecode и SSH к LM для id=4 не нужны.
+
+Нужны Python 3, Lua (`lua` в PATH или `--lua /path/to/lua`), `secrets/lm.env` с `LM_HOST`, `LM_ADMIN_USER`, `LM_ADMIN_PASSWORD`. Для сквозной проверки новых событий нужен штатный read-only доступ `ssh elion` → `sudo -nu postgres psql` к `cottage_monitoring` (настраивается `--events-ssh`; defaults `--house house --device lm-main`). Значения секретов и исходник live в вывод не попадают. Не запускайте одновременно с ручным редактированием этого resident в UI.
+
+```bash
+# Только настоящий Lua harness, полностью offline, без чтения секретов
+python3 deploy/lm-resident-update.py --check-only
+# Harness + read-only сравнение live; никогда не save/status/restart
+python3 deploy/lm-resident-update.py --dry-run
+# Если source совпадает: no-op с доказательством потока новых четырёх GA;
+# иначе обновить известную live-версию из истории этого файла текущей ветки
+python3 deploy/lm-resident-update.py
+# Необязательно: сузить ожидаемую live-версию до выбранной ревизии
+python3 deploy/lm-resident-update.py --expected-rev <deployed-commit> --dry-run
+python3 deploy/lm-resident-update.py --expected-rev <deployed-commit>
+```
+
+До любой записи точная кандидатная копия исполняется в Lua sandbox без доступа к сети, KNX, shell, файловой системе и произвольным `require`. Harness требует подписку `zigbee2mqtt/AI-SRV Switcher` **с пробелом**, маппинг всех `35/1/20`–`35/1/23`, нулевую мощность, отбрасывание некорректных измерений и ON/OFF feedback. Из точной известной live-версии отдельно собирается инвентарь реальных `ON_CONNECT` subscriptions; кандидат обязан сохранить каждую подписку. Неизвестный live-код или невозможность безопасно получить инвентарь останавливают обновление. По умолчанию live-source должен точно совпасть с одной из версий `cm-client/scripts/mqtt_listen.lua` в Git-истории текущей ветки: обычный следующий деплой после коммита сам распознаёт предыдущую версию. `--expected-live /private/reviewed.lua` разрешает указать проверенную точную локальную копию. Не подставляйте непроверенный live dump ради обхода отказа.
+
+Точное совпадение source и active означает no-op без save и restart. Сам флаг active не доказывает running; обычный no-op дополнительно подтверждает его новыми измерениями, сохраняя текущую версию даже при отказе проверки. `--dry-run` выполняет только быстрые проверки без ожидания телеметрии. Перед изменением проверяется доступность БД, а отсутствие свежих данных не блокирует восстановление пропавшей подписки. После запуска обязательны **новые реальные** `events` всех четырёх GA: `knx.groupwrite`/`knx.groupresponse`, правильные house/device, числовое неотрицательное значение, source `ts` и `server_received_ts` строго после checkpoint БД и не в будущем. Снимки, `current_state` и архивные таблицы не принимаются за эту проверку.
+
+Перед Save создаётся приватный backup (`0600`) в `~/.local/state/cottage-monitoring/backups/`. После Save и status restart повторяются точный readback, active и отдельная проверка **новых** четырёх GA. Ожидание каждой стадии — до 180 с (`--wait-seconds`). При post-fail entrypoint возвращает предыдущий source через тот же Save, включает resident и проверяет восстановление; код возврата остаётся ненулевым, вывод отдельно сообщает, подтверждены ли новые события после rollback. Если другой оператор успел изменить source, автоматический rollback отказывается затирать его версию. Если связь с контроллером потеряна, восстановление может не подтвердиться; путь к точной резервной копии выводится для оператора.
+
+Безопасный отрицательный сценарий (меняется только временная локальная копия):
+
+```bash
+candidate=$(mktemp)
+python3 - "$candidate" <<'PY'
+from pathlib import Path
+import sys
+source = Path('cm-client/scripts/mqtt_listen.lua').read_text()
+Path(sys.argv[1]).write_text(source.replace('zigbee2mqtt/AI-SRV Switcher', 'zigbee2mqtt/AI-SRV_Switcher'))
+PY
+python3 deploy/lm-resident-update.py --source "$candidate" --dry-run
+# Ожидается exit 1 / Lua harness rejected, ещё до обращения к LM
+rm "$candidate"
+python3 -m unittest discover -s deploy -p 'test_lm_resident_update.py'
+```
+
 ### AI-SRV GPU mapping (`35/1`)
 
 Исходники в репозитории, не в Web UI LM:
@@ -253,7 +296,7 @@ ssh root@192.168.100.130 "ps w | grep scripting-resident"
 | Скрипт | Роль | Куда на LM |
 |--------|------|------------|
 | `cm-client/scripts/create-ai-srv-objects.lua` | одноразовый user-script: 19 объектов `35/1/1`–`35/1/19` | FTP → `data/cottage-monitoring/` + `.lp` `dofile` |
-| `cm-client/scripts/mqtt_listen.lua` | resident **id=4** (`mqtt_listen`) | `db:update('scripting', { script = code }, { id = 4 })` + respawn |
+| `cm-client/scripts/mqtt_listen.lua` | resident **id=4** (`mqtt_listen`) | [Защищённый entrypoint](#resident-mqtt_listen-id4) `deploy/lm-resident-update.py` |
 
 Розетка AI-SRV публикует JSON в LAN-топик `zigbee2mqtt/AI-SRV Switcher` (с пробелом).
 Resident 4 передаёт `power` (Вт), `current` (А), `voltage` (В) и `energy` (кВт·ч)
@@ -265,7 +308,7 @@ Resident 4 передаёт `power` (Вт), `current` (А), `voltage` (В) и `e
 
 AI-SRV `35/1/*`: `ai_knx` + `AI_SRV_MIN_INTERVAL=15` (skip unchanged; changed — не чаще 15 с на GA). Availability `35/1/1` и `apply_ai_srv_offline_numerics` — `force`, без 15 с. Zigbee/JSON — `knx_check` = `grp.update` (нужен `updatetime` на температуре даже когда число то же; иначе fallback полов, R-029). DRM88-строки — `grp.checkupdate`.
 
-Обновление resident 4 без Web UI — тот же паттерн, что `./deploy/lm-watchdog-update.sh` (FTP + `db:update('scripting', { script = code }, { id = 4 })` + respawn), источник `mqtt_listen.lua`, id **4** (не 73). После `db:update` нужен respawn `lua /lib/genohm-scada/core/scripting-resident.lua 4`. Daemon cottage-monitoring не рестартовать: новые GA подхватит schema/groupwrite.
+Обновление resident 4 — только [штатный entrypoint](#resident-mqtt_listen-id4), источник `mqtt_listen.lua`, id **4**. Daemon cottage-monitoring не рестартовать: новые GA подхватит schema/groupwrite.
 
 Снимок включённых скриптов LM на 2026-10-24 без вшитых секретов: `cm-client/scripts/lm-live/2026-10-24/`. Вне git остались light control и Setup watch dog timers (пароль admin в URL), `mqtt_listen` и zigbee send (пароль MQTT), погода Яндекса (API key), `telegram_listner` (токен бота). id 39 в снимке — текст до общей блокировки гостиной; на LM `docs/superpowers/plans/manage_warm_floor.lua`: потолок пола для всех комнат 32°C; пик датчиков гостиной 1/2 гасит оба её реле с 32°C; нет числа с любого из двух датчиков — оба реле OFF. С 2026-10-26 resident 71 меняет местами входы гостиной: IR14 → `1/3/6` (темп. гостиная 2), IR15 → `1/3/5` (темп. гостиная 1). Раньше зонд под плёнкой гостиной 1 публиковался как гостиная 2.
 
@@ -276,7 +319,7 @@ AI-SRV `35/1/*`: `ai_knx` + `AI_SRV_MIN_INTERVAL=15` (skip unchanged; changed �
 | Скрипт | Роль | Куда на LM |
 |--------|------|------------|
 | `cm-client/scripts/create-zb-ceiling-light-objects.lua` | одноразовый user-script: 18 объектов `36/1\|2/1–9` + тег реле | FTP → `data/cottage-monitoring/` + `.lp` `dofile` |
-| `cm-client/scripts/mqtt_listen.lua` | resident **id=4**: status `36/2/*` из z2m JSON | `db:update('scripting', { script = code }, { id = 4 })` + respawn |
+| `cm-client/scripts/mqtt_listen.lua` | resident **id=4**: status `36/2/*` из z2m JSON | [Защищённый entrypoint](#resident-mqtt_listen-id4) `deploy/lm-resident-update.py` |
 | `cm-client/scripts/zigbee_send_ceiling_fragment.lua` | маппинг control `36/1/*` → `…/set` **без пароля** | merge в live event `zigbee_send` (не FTP-замена) |
 | `cm-client/scripts/zb_light_sync.lua` | event, tag filter **`zb_light_sync`** | Scripting → Event / `db:insert` `scripting` |
 
@@ -309,11 +352,11 @@ AI-SRV `35/1/*`: `ai_knx` + `AI_SRV_MIN_INTERVAL=15` (skip unchanged; changed �
 **Порядок деплоя** (на LM, не на elion):
 
 1. `create-zb-ceiling-light-objects.lua` — FTP + user-script / `dofile` (как AI-SRV). Skip уже существующих адресов.
-2. `mqtt_listen.lua` — FTP + `db:update` + respawn resident **id=4** (тот же паттерн, что watchdog; не 73). Daemon cottage-monitoring не рестартовать.
+2. `mqtt_listen.lua` — [штатный entrypoint](#resident-mqtt_listen-id4) для resident **id=4**. Daemon cottage-monitoring не рестартовать.
 3. Merge `zigbee_send_ceiling_fragment.lua` в live `zigbee_send`: вставить helpers + `zigbee_send_ceiling_maybe` в существующий MQTT-publish path. Пароль MQTT **не копировать** в git и не заливать фрагмент вместо live-скрипта.
 4. Поставить event `zb_light_sync` (источник `cm-client/scripts/zb_light_sync.lua`), tag filter **`zb_light_sync`**. Publish: глобал `ZB_CEILING_PUBLISH(ga, value)` в этом же event-скрипте после merge (mosquitto client из live `zigbee_send`). Без глобала скрипт логирует topic/payload и `zb_light_sync: need ZB_CEILING_PUBLISH`. Фрагмент helpers — FTP `data/cottage-monitoring/zigbee_send_ceiling_fragment.lua`; в sync **не** `dofile('….lua')` без абсолютного пути (LM = User script error).
 5. Тег `zb_light_sync` на реле `1/1/13`, `1/1/14`, `1/1/15` (create-script пытается `grp.addtags`; если API нет — вручную в LM UI).
-6. После правки event/resident (`zigbee send` id=75 / `zb_light_sync` id=74 / `mqtt_listen` id=4): мало `db:update` + `script.reload` — движок читает bytecode `/lib/genohm-scada/scripting/<id>.lua`. Деплой: `loadstring`→`string.dump`→записать этот файл (+ `db:update` для UI); resident — kill/respawn. UI Scripting → Save пересобирает файл сам. Без обновления `.lua` на диске крутится старый код (симптом: синий→белый через CCT `/set`).
+6. После правки event (`zigbee send` id=75 / `zb_light_sync` id=74): мало `db:update` + `script.reload` — движок читает bytecode `/lib/genohm-scada/scripting/<id>.lua`. UI Scripting → Save пересобирает файл сам. Для `mqtt_listen` id=4 это делает [штатный entrypoint](#resident-mqtt_listen-id4). Без пересборки крутится старый код (симптом: синий→белый через CCT `/set`).
 7. Ручные тесты (design §9): Тима яркость 50% при включённом реле → оба ceiling, status ≈ 50; холл CCT затем RGB; кабинет; реле OFF → сменить brightness в LM → ON → лампа берёт control (sync ждёт ~1.5 с после ON); z2m UI затем OFF→ON → control подтягивается, лампа **не** откатывается; регресс торшер / подсветка кухни / тайфайтер. Массовый ON всех трёх зон — settle 1.5 с + gap 0.25 с между param; при сбое повторить по зоне.
 8. **Cloud / HA / MCP** (design §12): SoT остаётся этими GA. После шага 1 — «Выгрузить в MQTT» / `force_export`, чтобы `36/*` попали в schema на elion. Ops `list_lights`/`set_lights` (brightness/color_temp/rgb) читают status / пишут control; в z2m облако не ходит.
 
@@ -398,7 +441,7 @@ ssh elion "sudo -u postgres psql -d cottage_monitoring -t -c \
 - `event_sleep` виден в health, в handler **нет** `os.sleep`. Throttle > 0 считает `dropped_throttle` / `dropped_nofind` (не silent).
 - `force_export` (кнопка «Выгрузить в MQTT» / `export_mqtt.lp`) вызывает `publish_meta` и сбрасывает флаг. Периодический snapshot каждые 300 с при MQTT online.
 - Heal-профиль: `apply_lowload.lp` / кнопка — throttle 0, event_sleep 0, snapshot 300. После деплоя: apply + restart, затем export или ≤300 с.
-- **Деплой:** daemon (`deploy-lftp.sh`) **и** `mqtt_listen` id=4 (FTP + `db:update` + respawn). Web UI не обязателен — см. **R-017**.
+- **Деплой:** daemon (`deploy-lftp.sh`) **и** `mqtt_listen` id=4 ([штатный entrypoint](#resident-mqtt_listen-id4)).
 - **R-029:** Zigbee JSON должен `grp.update` температуру, иначе `checkupdate`+float не двигает `updatetime`, полы уходят в fallback (`setpoint+k`) при живом воздухе. `ZB_STALE_SEC=1800` в `manage warm floors`.
 
 ### Daemon v1.1.3 — events_stale watchdog + remote restart (2026-08-03)
