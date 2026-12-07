@@ -159,11 +159,16 @@ def test_outlet_history_has_only_real_events_and_breaks_gaps() -> None:
 
 def test_outlet_latest_identifies_actual_measurement_age() -> None:
     mod = _load_generate_dashboards()
-    for title, ga, *_ in mod.AI_SRV_PLUG_METRICS:
+    for title, ga, unit, decimals in mod.AI_SRV_PLUG_METRICS:
         panel = next(p for p in mod.ai_srv()["panels"] if p.get("title") == title)
         sql = panel["targets"][0]["rawSql"]
         assert ga in sql and "FROM events e" in sql
-        assert "устарело" in sql and "to_char(c.last_ts" in sql
+        assert "WHEN c.is_stale THEN -1" in sql and "c.last_ts IS NULL THEN NULL" in sql
+        assert "to_char" not in sql and 'c.last_ts AS "Время измерения"' in sql
+        assert panel["options"]["reduceOptions"]["fields"] == "/^value$/"
+        fields = panel["fieldConfig"]["defaults"]
+        assert (fields["unit"], fields["decimals"]) == (unit, decimals)
+        assert fields["mappings"][0]["options"]["-1"] == {"text": "Устарело", "color": "red"}
         assert "current_state" not in sql
 
 

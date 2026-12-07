@@ -2505,10 +2505,10 @@ AI_SRV_HEARTBEAT_GAS = ("35/1/2", "35/1/3", "35/1/4", "35/1/8", "35/1/10")
 # Zigbee-розетка AI-SRV_Switcher. Не путать мощность розетки 35/1/20 с GPU 35/1/10.
 AI_SRV_PLUG_STATUS_GA = "32/6/6"
 AI_SRV_PLUG_METRICS = (
-    ("Мощность розетки", "35/1/20", "watt", 0),
-    ("Ток розетки", "35/1/21", "amp", 2),
-    ("Напряжение розетки", "35/1/22", "volt", 1),
-    ("Энергия розетки", "35/1/23", "suffix:kWh", 2),
+    ("Мощность розетки", "35/1/20", "suffix:Вт", 0),
+    ("Ток розетки", "35/1/21", "suffix:А", 2),
+    ("Напряжение розетки", "35/1/22", "suffix:В", 2),
+    ("Энергия розетки", "35/1/23", "suffix:кВт·ч", 2),
 )
 
 # GA 35/1/9 = used GiB; отдельного free нет. Total из спеки / live max ≈ 63.1.
@@ -2763,14 +2763,16 @@ GROUP BY 1 ORDER BY 1
 """.strip()
 
 
-def _ai_plug_latest_sql(ga: str, unit: str) -> str:
-    """Use the same accepted event and ten-minute threshold as the plug status."""
+def _ai_plug_latest_sql(ga: str) -> str:
+    """Keep the reading numeric. The inspector also exposes the source value and time."""
     return f"""
-SELECT coalesce((SELECT (c.last_value #>> '{{}}') || ' {unit} · ' ||
-  to_char(c.last_ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК · ' ||
-  CASE WHEN c.is_stale THEN 'устарело' ELSE 'измерение' END
+SELECT CASE WHEN c.last_ts IS NULL THEN NULL
+            WHEN c.is_stale THEN -1
+            ELSE (c.last_value #>> '{{}}')::double precision END AS value,
+       (c.last_value #>> '{{}}')::double precision AS "Последнее показание",
+       c.last_ts AS "Время измерения"
 FROM ({AI_PLUG_FRESHNESS_SQL}) c
-WHERE c.ga = '{ga}'), 'нет измерений') AS value
+WHERE c.ga = '{ga}'
 """.strip()
 
 
@@ -3129,24 +3131,21 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
         )
     )
     for i, (title, ga, unit, decimals) in enumerate(AI_SRV_PLUG_METRICS):
-        panels.append(
-            stat(
-                title,
-                4 + i * 5,
-                y,
-                5,
-                4,
-                _ai_plug_latest_sql(ga, {"watt": "Вт", "amp": "А", "volt": "В", "suffix:kWh": "кВт·ч"}[unit]),
-                text_mode="value",
-                graph_mode="none",
-                reduce_fields="/^value$/",
-                description=(
-                    f"GA {ga} — последнее настоящее событие розетки AI-SRV_Switcher. "
-                    "Событие lm-main не старше 10 минут считается свежим; ноль допустим. Дата снимка current_state не является датой измерения. "
-                    "Не путать с мощностью GPU 35/1/10."
-                ),
-            )
+        panel = stat(
+            title, 4 + i * 5, y, 5, 4, _ai_plug_latest_sql(ga),
+            unit=unit, decimals=decimals, text_mode="value", graph_mode="none",
+            reduce_fields="/^value$/", no_value="Нет данных",
+            mappings=[
+                {"type": "value", "options": {"-1": {"text": "Устарело", "color": "red"}}},
+                {"type": "special", "options": {"match": "null", "result": {"text": "Нет данных", "color": "red"}}},
+            ],
+            description=(
+                f"GA {ga}. Показание розетки за последние 10 минут. "
+                "Последнее полученное значение и его время доступны в инспекторе данных."
+            ),
         )
+        panel["fieldConfig"]["defaults"]["color"] = {"mode": "fixed", "fixedColor": "green"}
+        panels.append(panel)
     y += 4
     # Мощность/ток/напряжение и энергия — разные масштабы (Вт vs кВт·ч vs В),
     # на одной оси энергия и ток были нечитаемы. Два графика + столбики по дням.

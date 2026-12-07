@@ -1212,15 +1212,39 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT coalesce((SELECT (c.last_value #>> '{}') || ' Вт · ' ||\n  to_char(c.last_ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК · ' ||\n  CASE WHEN c.is_stale THEN 'устарело' ELSE 'измерение' END\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/20'), 'нет измерений') AS value"
+          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/20'"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 1,
+          "decimals": 0,
           "color": {
-            "mode": "thresholds"
-          }
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "unit": "suffix:Вт",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Устарело",
+                  "color": "red"
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "noValue": "Нет данных"
         }
       },
       "options": {
@@ -1234,7 +1258,7 @@
         "graphMode": "none",
         "textMode": "value"
       },
-      "description": "GA 35/1/20 — последнее настоящее событие розетки AI-SRV_Switcher. Событие lm-main не старше 10 минут считается свежим; ноль допустим. Дата снимка current_state не является датой измерения. Не путать с мощностью GPU 35/1/10."
+      "description": "GA 35/1/20. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
     },
     {
       "id": 19,
@@ -1255,15 +1279,39 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT coalesce((SELECT (c.last_value #>> '{}') || ' А · ' ||\n  to_char(c.last_ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК · ' ||\n  CASE WHEN c.is_stale THEN 'устарело' ELSE 'измерение' END\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/21'), 'нет измерений') AS value"
+          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/21'"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 1,
+          "decimals": 2,
           "color": {
-            "mode": "thresholds"
-          }
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "unit": "suffix:А",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Устарело",
+                  "color": "red"
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "noValue": "Нет данных"
         }
       },
       "options": {
@@ -1277,7 +1325,7 @@
         "graphMode": "none",
         "textMode": "value"
       },
-      "description": "GA 35/1/21 — последнее настоящее событие розетки AI-SRV_Switcher. Событие lm-main не старше 10 минут считается свежим; ноль допустим. Дата снимка current_state не является датой измерения. Не путать с мощностью GPU 35/1/10."
+      "description": "GA 35/1/21. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
     },
     {
       "id": 20,
@@ -1298,15 +1346,39 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT coalesce((SELECT (c.last_value #>> '{}') || ' В · ' ||\n  to_char(c.last_ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК · ' ||\n  CASE WHEN c.is_stale THEN 'устарело' ELSE 'измерение' END\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/22'), 'нет измерений') AS value"
+          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/22'"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 1,
+          "decimals": 2,
           "color": {
-            "mode": "thresholds"
-          }
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "unit": "suffix:В",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Устарело",
+                  "color": "red"
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "noValue": "Нет данных"
         }
       },
       "options": {
@@ -1320,7 +1392,7 @@
         "graphMode": "none",
         "textMode": "value"
       },
-      "description": "GA 35/1/22 — последнее настоящее событие розетки AI-SRV_Switcher. Событие lm-main не старше 10 минут считается свежим; ноль допустим. Дата снимка current_state не является датой измерения. Не путать с мощностью GPU 35/1/10."
+      "description": "GA 35/1/22. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
     },
     {
       "id": 21,
@@ -1341,15 +1413,39 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT coalesce((SELECT (c.last_value #>> '{}') || ' кВт·ч · ' ||\n  to_char(c.last_ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') || ' МСК · ' ||\n  CASE WHEN c.is_stale THEN 'устарело' ELSE 'измерение' END\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/23'), 'нет измерений') AS value"
+          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/23'"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 1,
+          "decimals": 2,
           "color": {
-            "mode": "thresholds"
-          }
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "unit": "suffix:кВт·ч",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Устарело",
+                  "color": "red"
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "noValue": "Нет данных"
         }
       },
       "options": {
@@ -1363,7 +1459,7 @@
         "graphMode": "none",
         "textMode": "value"
       },
-      "description": "GA 35/1/23 — последнее настоящее событие розетки AI-SRV_Switcher. Событие lm-main не старше 10 минут считается свежим; ноль допустим. Дата снимка current_state не является датой измерения. Не путать с мощностью GPU 35/1/10."
+      "description": "GA 35/1/23. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
     },
     {
       "id": 22,
