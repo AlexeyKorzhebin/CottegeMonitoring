@@ -2564,7 +2564,7 @@ SELECT now() AS time,
     THEN (
       SELECT CASE WHEN {NUM} < 0 THEN NULL ELSE {value_expr} END
       FROM events e
-      WHERE e.house_id = 'house' AND e.ga = '{ga}'
+      WHERE e.house_id = 'house' AND e.ga = '{ga}' AND e.ts <= now()
       ORDER BY e.ts DESC
       LIMIT 1
     )
@@ -2585,7 +2585,7 @@ SELECT now() AS time,
         ELSE round(({AI_VRAM_TOTAL_GIB} - {NUM})::numeric, 2)
       END
       FROM events e
-      WHERE e.house_id = 'house' AND e.ga = '35/1/9'
+      WHERE e.house_id = 'house' AND e.ga = '35/1/9' AND e.ts <= now()
       ORDER BY e.ts DESC
       LIMIT 1
     )
@@ -2605,7 +2605,7 @@ FROM (SELECT {_ai_srv_heartbeat_sql()} AS ts) hb
 LEFT JOIN LATERAL (
   SELECT e.value #>> '{{}}' AS value
   FROM events e
-  WHERE e.house_id = 'house' AND e.ga = '{ga}'
+  WHERE e.house_id = 'house' AND e.ga = '{ga}' AND e.ts <= now()
   ORDER BY e.ts DESC
   LIMIT 1
 ) cur ON true
@@ -2686,18 +2686,18 @@ LIMIT 1
 
 
 def _ai_events_ts_sql(series: list[tuple[str, str]], *, expr_by_ga: dict | None = None) -> str:
-    """Bounded per-GA index scans; only VRAM has evidenced skip-unchanged hold.
+    """Bounded per-GA scans; all host GAs use skip-unchanged publishing.
 
     A current snapshot never establishes earlier values. Boundary lookup includes
     its timestamp condition before LIMIT, so a future snapshot cannot seed history.
     """
     expr_by_ga = expr_by_ga or {}
     avgs = ",\n  ".join(
-        f'avg(CASE WHEN {NUM} >= 0 THEN {expr_by_ga.get(ga, NUM)} END) FILTER (WHERE e.ga = \'{ga}\') AS "{alias}"'
+        f'CASE WHEN bool_or({NUM} < 0) FILTER (WHERE e.ga = \'{ga}\') THEN NULL ELSE avg(CASE WHEN {NUM} >= 0 THEN {expr_by_ga.get(ga, NUM)} END) FILTER (WHERE e.ga = \'{ga}\') END AS "{alias}"'
         for ga, alias in series
     )
     gas = ",".join(f"'{ga}'" for ga, _ in series)
-    sparse = ",".join(f"'{ga}'" for ga, _ in series if ga == "35/1/9") or "NULL::text"
+    sparse = gas
     return f"""
 WITH bounds AS NOT MATERIALIZED (
   SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1
@@ -2719,7 +2719,14 @@ last_before AS (
       (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'
        AND replace(cs.ga,'-','/')=g.ga AND cs.ts < b.t0 ORDER BY cs.ts DESC LIMIT 1)
     ) v ORDER BY v.ts DESC LIMIT 1
-  ) z WHERE z.ts >= b.t0 - interval '24 hours'
+  ) z WHERE EXISTS (
+      SELECT 1 FROM unnest(ARRAY['35/1/2','35/1/3','35/1/4','35/1/8','35/1/10']) h(ga)
+      CROSS JOIN LATERAL (SELECT e.ts,e.value FROM events e
+        WHERE e.house_id='house' AND e.ga=h.ga AND e.ts <= b.t0
+        ORDER BY e.ts DESC LIMIT 1) heartbeat
+      WHERE heartbeat.ts > b.t0 - interval '3 minutes'
+        AND (heartbeat.value #>> '{{}}')::double precision >= 0
+    )
     AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'
       AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t0
       AND lower(offline.value #>> '{{}}') IN ('false','f','0'))
@@ -2734,16 +2741,46 @@ last_at_end AS (
       (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'
        AND replace(cs.ga,'-','/')=g.ga AND cs.ts <= b.t1 ORDER BY cs.ts DESC LIMIT 1)
     ) v ORDER BY v.ts DESC LIMIT 1
-  ) z WHERE z.ts >= b.t1 - interval '24 hours'
+  ) z WHERE EXISTS (
+      SELECT 1 FROM unnest(ARRAY['35/1/2','35/1/3','35/1/4','35/1/8','35/1/10']) h(ga)
+      CROSS JOIN LATERAL (SELECT e.ts,e.value FROM events e
+        WHERE e.house_id='house' AND e.ga=h.ga AND e.ts <= b.t1
+        ORDER BY e.ts DESC LIMIT 1) heartbeat
+      WHERE heartbeat.ts > b.t1 - interval '3 minutes'
+        AND (heartbeat.value #>> '{{}}')::double precision >= 0
+    )
     AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'
       AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t1
       AND lower(offline.value #>> '{{}}') IN ('false','f','0'))
 )
-SELECT $__timeGroupAlias(e.ts, $__interval),
-  {avgs}
-FROM (
+, measured AS (
+  SELECT $__timeGroupAlias(e.ts, $__interval), e.ga,
+    CASE WHEN bool_or({NUM} < 0) THEN -1
+         ELSE (array_agg({NUM} ORDER BY e.ts DESC))[1] END AS value
+  FROM (
   SELECT * FROM in_range UNION ALL SELECT * FROM last_before UNION ALL SELECT * FROM last_at_end
-) e GROUP BY 1 ORDER BY 1
+  UNION ALL
+  SELECT offline.ts, g.ga, '-1'::jsonb FROM bounds b
+  CROSS JOIN unnest(ARRAY[{sparse}]) g(ga)
+  JOIN events offline ON offline.house_id='house' AND offline.ga='35/1/1'
+    AND offline.ts >= b.t0 AND offline.ts <= b.t1
+    AND lower(offline.value #>> '{{}}') IN ('false','f','0')
+  ) e GROUP BY 1,2
+), grid AS (
+  SELECT t.time, g.ga, m.value
+  FROM (SELECT DISTINCT time FROM measured) t
+  CROSS JOIN unnest(ARRAY[{gas}]) g(ga)
+  LEFT JOIN measured m ON m.time=t.time AND m.ga=g.ga
+), segments AS (
+  SELECT *, count(value) OVER (PARTITION BY ga ORDER BY time) AS segment
+  FROM grid
+), held AS (
+  SELECT time, ga, to_jsonb(max(value) OVER (PARTITION BY ga,segment)) AS value
+  FROM segments
+)
+SELECT e.time AS time,
+  {avgs}
+FROM held e GROUP BY e.time ORDER BY e.time
 """.strip()
 
 
@@ -2758,7 +2795,10 @@ def _ai_plug_history_sql(series: list[tuple[str, str]]) -> str:
 SELECT $__timeGroupAlias(e.ts, $__interval),
   {fields}
 FROM events e
-WHERE e.house_id = 'house' AND e.ga IN ({gas}) AND $__timeFilter(e.ts)
+WHERE e.house_id = 'house' AND e.device_id = 'lm-main'
+  AND e.type IN ('knx.groupwrite', 'knx.groupresponse') AND e.ts <= now()
+  AND CASE WHEN jsonb_typeof(e.value) = 'number'
+           THEN (e.value #>> '{{}}')::numeric >= 0 ELSE false END AND e.ga IN ({gas}) AND $__timeFilter(e.ts)
 GROUP BY 1 ORDER BY 1
 """.strip()
 
@@ -2784,7 +2824,10 @@ WITH samples AS (
     lag({NUM}) OVER (ORDER BY e.ts) AS prev_v,
     lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts
   FROM events e
-  WHERE e.house_id = 'house' AND e.ga = '35/1/23'
+  WHERE e.house_id = 'house' AND e.device_id = 'lm-main'
+  AND e.type IN ('knx.groupwrite', 'knx.groupresponse') AND e.ts <= now()
+  AND CASE WHEN jsonb_typeof(e.value) = 'number'
+           THEN (e.value #>> '{{}}')::numeric >= 0 ELSE false END AND e.ga = '35/1/23'
     AND $__timeFilter(e.ts)
 ), deltas AS (
   SELECT *, date_trunc('day', ts AT TIME ZONE 'Europe/Moscow') AS day
@@ -2809,10 +2852,10 @@ plug AS ({AI_PLUG_FRESHNESS_SQL})
 SELECT label AS "Что проверяется", status AS "Состояние"
 FROM (
   SELECT 1 AS pos, 'Связь с сервером' AS label,
-    CASE WHEN value = 1 THEN 'Измерения поступают'
+    CASE WHEN value = 1 THEN 'На связи'
          ELSE 'Нет связи или измерений более 3 минут' END AS status FROM host
   UNION ALL
-  SELECT 2, 'Контроллер охлаждения',
+  SELECT 2, 'Охлаждение',
     CASE WHEN (SELECT value FROM host) = 0 THEN 'Нет связи с сервером'
          WHEN value = 'connected' THEN 'Подключён'
          WHEN value = 'error' THEN 'Ошибка подключения'
@@ -2821,7 +2864,7 @@ FROM (
   UNION ALL
   SELECT 3, 'Защита от перегрева',
     CASE WHEN (SELECT value FROM host) = 0 THEN 'Нет связи с сервером'
-         WHEN value = 'monitoring' THEN 'Контролирует перегрев'
+         WHEN value = 'monitoring' THEN 'Активна'
          WHEN value = 'sensor_unavailable' THEN 'Датчик температуры недоступен'
          WHEN value = 'alarm' THEN 'Сработала защита'
          ELSE 'Нет подтверждения работы защиты' END FROM protection
@@ -2829,7 +2872,7 @@ FROM (
   SELECT 4, 'Данные розетки',
     CASE WHEN bool_or(is_stale) THEN 'Нет измерений более 10 минут · ' ||
       string_agg(lower(channel), ', ' ORDER BY ga) FILTER (WHERE is_stale)
-    ELSE 'Измерения поступают' END FROM plug
+    ELSE 'Поступают' END FROM plug
 ) statuses ORDER BY pos
 """.strip()
 
@@ -2840,10 +2883,6 @@ def ai_srv():
     _PANEL_ID = 0
     panels = []
     y = 0
-    panels.append(nav_panel(y))
-    y += 2
-    panels.append(row("Сейчас", y))
-    y += 1
 
     panels.append(table(
         "Состояние AI-SRV", 0, y, 24, 5, _ai_srv_status_sql(),
@@ -2854,14 +2893,15 @@ def ai_srv():
                           "matcher": {"id": "byName", "options": "Состояние"},
                           "properties": [
                               {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                              {"id": "custom.wrapText", "value": True},
                               {"id": "mappings", "value": [{"type": "value", "options": {
                                   text: {"text": text, "color": "green"}
-                                  for text in ("Измерения поступают", "Подключён", "Контролирует перегрев")
+                                  for text in ("На связи", "Подключён", "Активна", "Поступают")
                               }}]},
                           ],
                       }, {
                           "matcher": {"id": "byName", "options": "Что проверяется"},
-                          "properties": [{"id": "custom.width", "value": 260}],
+                          "properties": [{"id": "custom.width", "value": 170}],
                       }]},
     ))
     panels[-1]["options"] = {"cellHeight": "sm", "showHeader": False}
@@ -2925,20 +2965,6 @@ def ai_srv():
             panel["gridPos"].update({"x": {"Температура": 0, "RPM": 8, "PWM": 16}[panel["title"]], "y": y, "w": 8, "h": 4})
     y += 4
 
-    used_stat = stat(
-        "VRAM занято",
-        0,
-        y,
-        6,
-        4,
-        _ai_srv_latest_num_sql("35/1/9"),
-        unit=f"suffix:GiB из {AI_VRAM_TOTAL_GIB:g} GiB",
-        decimals=2,
-        color_mode="background",
-        no_value="нет данных",
-        description=f"GA 35/1/9 used. Всего на карте {AI_VRAM_TOTAL_GIB:g} GiB.",
-    )
-    panels.append(used_stat)
     free_stat = stat(
         "VRAM свободно",
         6,
@@ -2978,7 +3004,7 @@ def ai_srv():
         description=(
             "−1 = нет данных: разрыв, не физическое измерение. "
             "Температура: <60 зелёный, 60–75 жёлтый, 75–80 оранжевый, >80 красный. "
-            "Защита GPU 84 °C — без Telegram-алерта в этой волне."
+            "Защита GPU 84 °C."
         ),
         span_nulls_ms=False,
     )
@@ -3014,8 +3040,8 @@ def ai_srv():
         ),
         description=(
             "GA 35/1/8…10. −1 = разрыв / offline. 0% GPU = idle. "
-            "VRAM шлётся редко (skip-unchanged): держим последнее значение "
-            "на границах окна не дольше 24 ч и без пересечения offline."
+            "Неизменившиеся значения сохраняются при подтверждённой связи "
+            "с сервером; отключения показаны разрывами."
         ),
         span_nulls_ms=False,
     )
@@ -3026,7 +3052,7 @@ def ai_srv():
         },
         {
             "matcher": {"id": "byName", "options": "VRAM GiB"},
-            "properties": [{"id": "unit", "value": "suffix:GiB"}],
+            "properties": [{"id": "unit", "value": "suffix:GiB"}, {"id": "custom.axisPlacement", "value": "right"}, {"id": "custom.axisLabel", "value": "VRAM, GiB"}],
         },
         {
             "matcher": {"id": "byName", "options": "Мощность"},
@@ -3052,7 +3078,7 @@ def ai_srv():
                 ("35/1/13", "Диск %"),
             ]
         ),
-        description="GA 35/1/11…13. −1 = просадка / offline.",
+        description="Загрузка CPU, занятая RAM и заполнение диска. Пропуски измерений показаны разрывами.",
         span_nulls_ms=False,
     )
     ts_host["fieldConfig"]["overrides"] = [
@@ -3085,14 +3111,12 @@ def ai_srv():
             4,
             4,
             f"""
-SELECT now() AS time, {CS_BOOL} AS value
+SELECT now() AS time, CASE
+  WHEN lower(cs.value #>> '{{}}') IN ('true','t','1') THEN 1
+  WHEN lower(cs.value #>> '{{}}') IN ('false','f','0') THEN 0 END AS value
 FROM current_state cs
 WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
 """.strip(),
-            description=(
-                "GA 32/6/6 — status Zigbee-розетки AI-SRV_Switcher. "
-                "Пишем в control 32/6/5, здесь только факт вкл/выкл."
-            ),
         )
     )
     for i, (title, ga, unit, decimals) in enumerate(AI_SRV_PLUG_METRICS):
@@ -3155,20 +3179,6 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
     ]
     ts_plug_power["fieldConfig"]["defaults"]["custom"]["insertNulls"] = 2 * 60 * 60 * 1000
     panels.append(ts_plug_power)
-    panels.append(
-        timeseries(
-            "Розетка: энергия, кВт·ч",
-            12,
-            y,
-            12,
-            8,
-            _ai_plug_history_sql([("35/1/23", "Энергия")]),
-            unit="suffix:kWh",
-            description="GA 35/1/23 — накопленная энергия розетки AI-SRV_Switcher.",
-            span_nulls_ms=False,
-        )
-    )
-    panels[-1]["fieldConfig"]["defaults"]["custom"]["insertNulls"] = 2 * 60 * 60 * 1000
     y += 8
     panels.append(
         timeseries(
@@ -3178,7 +3188,7 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
             24,
             8,
             _ai_plug_daily_sql(),
-            unit="suffix:kWh",
+            unit="suffix:кВт·ч",
             description=("Только учтённые дельты счётчика внутри суток МСК и выбранного периода. "
                 "Покрытие в часах показано отдельно; неполные сутки не являются суточным расходом. "
                 "Пропуски >2 ч, сбросы и переходы суток не учитываются."),
@@ -3194,11 +3204,13 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
     daily["fieldConfig"]["overrides"] = [{
         "matcher": {"id": "byName", "options": "Покрытие, ч"},
         "properties": [{"id": "unit", "value": "h"},
+                       {"id": "custom.drawStyle", "value": "line"},
+                       {"id": "custom.lineWidth", "value": 1},
+                       {"id": "custom.fillOpacity", "value": 0},
+                       {"id": "custom.axisSoftMax", "value": 24},
                        {"id": "custom.axisPlacement", "value": "right"}],
     }]
 
-    panels.append(row("Авария", y))
-    y += 1
     text_stat = {
         "decimals": 0,
         "graph_mode": "none",
@@ -3252,16 +3264,54 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
             "properties": [{"id": "unit", "value": "celsius"}, {"id": "mappings", "value": AI_MISSING_NUM_MAPPINGS}],
         }]}))
 
-    result = dashboard(
-        "Cottage — AI-SRV",
-        "cottage-ai-srv",
-        panels,
-        ["cottage", "gpu", "ai-srv"],
-        refresh="30s",
-    )
-    # Reuse the former Online panel link and preserve every measurement/history link.
-    for panel, panel_id in zip(panels, [1, 2, 3, 4, 5, 6, *range(10, 27)]):
+    panels.extend([
+        stat("Загрузка GPU", 9, 0, 5, 3, _ai_srv_latest_num_sql("35/1/8"),
+             unit="percent", decimals=0, graph_mode="none", no_value="Нет данных",
+             description="Занятость GPU сейчас. Ноль означает простой."),
+        stat("Мощность GPU", 19, 3, 5, 3, _ai_srv_latest_num_sql("35/1/10"),
+             unit="suffix:Вт", decimals=0, graph_mode="none", no_value="Нет данных",
+             description="Потребление самой видеокарты. Общее потребление сервера измеряет розетка."),
+    ])
+    # Explicit layout keeps existing panel IDs stable while grouping current readings.
+    layout = {
+        "Состояние AI-SRV": (3, 0, 0, 8, 6),
+        "Температура": (4, 8, 0, 5, 3),
+        "Загрузка GPU": (28, 13, 0, 5, 3),
+        "VRAM свободно": (11, 18, 0, 6, 3),
+        "RPM": (5, 8, 3, 5, 3),
+        "PWM": (6, 13, 3, 5, 3),
+        "Мощность GPU": (29, 18, 3, 6, 3),
+        "Розетка AI-SRV_Switcher": (16, 0, 6, 24, 1),
+        "Розетка": (17, 0, 7, 4, 3),
+        "Мощность": (18, 4, 7, 5, 3),
+        "Ток": (19, 9, 7, 5, 3),
+        "Напряжение": (20, 14, 7, 5, 3),
+        "Энергия": (21, 19, 7, 5, 3),
+        "История": (12, 0, 10, 24, 1),
+        "Температура / RPM / PWM": (13, 0, 11, 12, 9),
+        "GPU % / VRAM / мощность": (14, 12, 11, 12, 9),
+        "CPU / RAM / диск": (15, 0, 20, 12, 8),
+        "Розетка: мощность / ток / напряжение": (22, 12, 20, 12, 8),
+        "Энергия розетки по дням": (24, 0, 28, 12, 8),
+        "Последняя авария": (26, 12, 28, 12, 8),
+    }
+    panels = [p for p in panels if p["title"] in layout]
+    panels.sort(key=lambda p: (layout[p["title"]][2], layout[p["title"]][1]))
+    result = dashboard("Cottage — AI-SRV", "cottage-ai-srv", panels,
+                       ["cottage", "gpu", "ai-srv"], refresh="30s")
+    for panel in panels:
+        panel_id, x, y, w, h = layout[panel["title"]]
         panel["id"] = panel_id
+        panel["gridPos"] = {"x": x, "y": y, "w": w, "h": h}
+        if panel["title"] in ("Загрузка GPU", "Мощность GPU"):
+            panel["fieldConfig"]["defaults"]["color"] = {"mode": "fixed", "fixedColor": "blue"}
+        if panel["title"] in ("Температура", "RPM", "PWM", "VRAM свободно", "Загрузка GPU", "Мощность GPU"):
+            defaults = panel["fieldConfig"]["defaults"]
+            defaults["noValue"] = "Нет данных"
+            defaults["mappings"] = [{"type": "special", "options": {
+                "match": "null", "result": {"text": "Нет данных", "color": "red"},
+            }}]
+    result["timezone"] = "Europe/Moscow"
     return result
 
 

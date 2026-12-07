@@ -77,7 +77,7 @@ def test_ai_srv_text_stats_avoid_grafana_nodata() -> None:
     dash = mod.ai_srv()
     status = next(p for p in dash["panels"] if p.get("title") == "Состояние AI-SRV")
     assert status["type"] == "table"
-    assert "Контроллер охлаждения" in status["targets"][0]["rawSql"]
+    assert "Охлаждение" in status["targets"][0]["rawSql"]
     accident = next(p for p in dash["panels"] if p.get("title") == "Последняя авария")
     sql = accident["targets"][0]["rawSql"]
     assert "Europe/Moscow" in sql
@@ -90,13 +90,13 @@ def test_ai_srv_vram_free_stat() -> None:
     mod = _load_generate_dashboards()
     dash = mod.ai_srv()
     free = next(p for p in dash["panels"] if p.get("title") == "VRAM свободно")
-    used = next(p for p in dash["panels"] if p.get("title") == "VRAM занято")
+    assert all(p.get("title") != "VRAM занято" for p in dash["panels"])
     sql = free["targets"][0]["rawSql"]
     assert "35/1/9" in sql
     assert str(int(mod.AI_VRAM_TOTAL_GIB)) in sql or "64" in sql
     assert free["fieldConfig"]["defaults"]["thresholds"] == mod.AI_VRAM_FREE_THRESHOLDS
     assert free["fieldConfig"]["defaults"]["unit"] == "suffix:GiB"
-    assert used["targets"][0]["rawSql"]
+
 
 
 def test_ai_srv_history_holds_sparse_series_across_range() -> None:
@@ -143,7 +143,7 @@ def test_ai_srv_temp_thresholds() -> None:
 def test_outlet_history_has_only_real_events_and_breaks_gaps() -> None:
     mod = _load_generate_dashboards()
     dash = mod.ai_srv()
-    for title in ("Розетка: мощность / ток / напряжение", "Розетка: энергия, кВт·ч"):
+    for title in ("Розетка: мощность / ток / напряжение",):
         panel = next(p for p in dash["panels"] if p.get("title") == title)
         sql = panel["targets"][0]["rawSql"]
         assert "FROM events e" in sql and "$__timeFilter(e.ts)" in sql
@@ -187,8 +187,10 @@ def test_host_history_is_bounded_and_snapshot_never_seeds_past():
     assert "DISTINCT ON" not in sql and "cs_hold" not in sql
     assert "e.ga = g.ga AND e.ts >= b.t0 AND e.ts <= b.t1" in sql
     assert "cs.ts < b.t0" in sql and "cs.ts <= b.t1" in sql
-    assert "unnest(ARRAY['35/1/9'])" in sql
-    assert "interval '24 hours'" in sql
+    assert "unnest(ARRAY['35/1/9','35/1/8'])" in sql
+    assert "heartbeat.ts > b.t0 - interval '3 minutes'" in sql
+    assert "heartbeat.ts > b.t1 - interval '3 minutes'" in sql
+    assert "interval '24 hours'" not in sql
 
 
 def test_online_checks_latest_real_value_and_explicit_availability():
@@ -259,3 +261,40 @@ def test_plug_freshness_postgres_fixtures():
     result = subprocess.run([*shlex.split(command), "-XqAt", "-v", "ON_ERROR_STOP=1"],
                             input=sql, text=True, capture_output=True, check=True)
     assert result.stdout.strip().splitlines() == ["35/1/20|f|f|0", "35/1/21|t|f|1", "35/1/22|t|t|null", "35/1/23|f|f|2"]
+
+
+def test_host_history_carries_last_reading_and_preserves_offline_resets():
+    mod = _load_generate_dashboards()
+    sql = mod._ai_events_ts_sql([("35/1/2", "Temp"), ("35/1/4", "PWM")])
+    assert "array_agg" in sql and "ORDER BY e.ts DESC))[1]" in sql
+    assert "count(value) OVER (PARTITION BY ga ORDER BY time) AS segment" in sql
+    assert "PARTITION BY ga,segment" in sql
+    assert "SELECT offline.ts, g.ga, '-1'::jsonb" in sql
+
+
+def test_host_history_locf_postgres_fixture():
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL to run PostgreSQL fixture")
+    mod = _load_generate_dashboards()
+    fixture = """WITH events(house_id,ga,ts,value) AS (VALUES
+      ('house','35/1/4','2026-01-01 00:00Z'::timestamptz,'77'::jsonb),
+      ('house','35/1/3','2026-01-02 23:59Z'::timestamptz,'1300'::jsonb),
+      ('house','35/1/3','2026-01-03 02:00Z'::timestamptz,'1301'::jsonb),
+      ('house','35/1/1','2026-01-03 03:00Z'::timestamptz,'false'::jsonb),
+      ('house','35/1/4','2026-01-03 04:00Z'::timestamptz,'80'::jsonb),
+      ('house','35/1/3','2026-01-03 05:00Z'::timestamptz,'1302'::jsonb),
+      ('house','35/1/3','2026-01-03 05:59Z'::timestamptz,'1303'::jsonb)
+    ), current_state(house_id,ga,ts,value) AS (
+      SELECT house_id,ga,ts,value FROM events WHERE false
+    ) """
+    sql = mod._ai_events_ts_sql([("35/1/4", "PWM"), ("35/1/3", "RPM")])
+    sql = sql.replace("$__timeFrom()", "'2026-01-03 00:00Z'").replace(
+        "$__timeTo()", "'2026-01-03 06:00Z'").replace(
+        "$__timeGroupAlias(e.ts, $__interval)", "date_trunc('minute',e.ts) AS time")
+    query = fixture + "SELECT to_char(time AT TIME ZONE 'UTC','HH24:MI'), coalesce(\"PWM\"::text,'null') FROM (" + sql + ") q WHERE extract(minute FROM time)=0 ORDER BY time;"
+    result = subprocess.run([*shlex.split(command), "-XqAt", "-v", "ON_ERROR_STOP=1"],
+                            input=query, text=True, capture_output=True, check=True)
+    assert result.stdout.strip().splitlines() == [
+        "00:00|77", "02:00|77", "03:00|null", "04:00|80", "05:00|80", "06:00|80",
+    ]

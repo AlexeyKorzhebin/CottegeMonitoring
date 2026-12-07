@@ -7,7 +7,7 @@
     "gpu",
     "ai-srv"
   ],
-  "timezone": "browser",
+  "timezone": "Europe/Moscow",
   "schemaVersion": 39,
   "version": 1,
   "editable": true,
@@ -91,35 +91,6 @@
   ],
   "panels": [
     {
-      "id": 1,
-      "type": "text",
-      "title": "",
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "targets": [],
-      "options": {
-        "mode": "markdown",
-        "content": "**Cottage:** [Overview](/grafana/d/cottage-overview/) · [Electricity](/grafana/d/cottage-energy/) · [Climate](/grafana/d/cottage-climate/) · [Lights](/grafana/d/cottage-lights/) · [Batteries](/grafana/d/cottage-batteries/) · [LM Load](/grafana/d/cottage-lm-load/) · [AI-SRV](/grafana/d/cottage-ai-srv/)"
-      },
-      "transparent": true
-    },
-    {
-      "id": 2,
-      "type": "row",
-      "title": "Сейчас",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 2
-      },
-      "collapsed": false
-    },
-    {
       "id": 3,
       "type": "table",
       "title": "Состояние AI-SRV",
@@ -128,17 +99,17 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 5,
-        "w": 24,
         "x": 0,
-        "y": 3
+        "y": 0,
+        "w": 8,
+        "h": 6
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "WITH host AS (SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN 1 ELSE 0\n  END AS value),\nserial AS (SELECT CASE\n  WHEN hb.ts IS NULL OR hb.ts <= now() - interval '3 minutes' THEN 'offline'\n  WHEN cur.value IS NULL OR lower(cur.value) IN ('none', 'unknown', '') THEN 'нет данных'\n  ELSE cur.value\nEND AS value\nFROM (SELECT (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) AS ts) hb\nLEFT JOIN LATERAL (\n  SELECT e.value #>> '{}' AS value\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '35/1/5'\n  ORDER BY e.ts DESC\n  LIMIT 1\n) cur ON true),\nprotection AS (SELECT CASE\n  WHEN hb.ts IS NULL OR hb.ts <= now() - interval '3 minutes' THEN 'offline'\n  WHEN cur.value IS NULL OR lower(cur.value) IN ('none', 'unknown', '') THEN 'нет данных'\n  ELSE cur.value\nEND AS value\nFROM (SELECT (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) AS ts) hb\nLEFT JOIN LATERAL (\n  SELECT e.value #>> '{}' AS value\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '35/1/6'\n  ORDER BY e.ts DESC\n  LIMIT 1\n) cur ON true),\nplug AS (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest)\nSELECT label AS \"Что проверяется\", status AS \"Состояние\"\nFROM (\n  SELECT 1 AS pos, 'Связь с сервером' AS label,\n    CASE WHEN value = 1 THEN 'Измерения поступают'\n         ELSE 'Нет связи или измерений более 3 минут' END AS status FROM host\n  UNION ALL\n  SELECT 2, 'Контроллер охлаждения',\n    CASE WHEN (SELECT value FROM host) = 0 THEN 'Нет связи с сервером'\n         WHEN value = 'connected' THEN 'Подключён'\n         WHEN value = 'error' THEN 'Ошибка подключения'\n         WHEN value = 'offline' THEN 'Нет связи'\n         ELSE 'Нет подтверждения подключения' END FROM serial\n  UNION ALL\n  SELECT 3, 'Защита от перегрева',\n    CASE WHEN (SELECT value FROM host) = 0 THEN 'Нет связи с сервером'\n         WHEN value = 'monitoring' THEN 'Контролирует перегрев'\n         WHEN value = 'sensor_unavailable' THEN 'Датчик температуры недоступен'\n         WHEN value = 'alarm' THEN 'Сработала защита'\n         ELSE 'Нет подтверждения работы защиты' END FROM protection\n  UNION ALL\n  SELECT 4, 'Данные розетки',\n    CASE WHEN bool_or(is_stale) THEN 'Нет измерений более 10 минут · ' ||\n      string_agg(lower(channel), ', ' ORDER BY ga) FILTER (WHERE is_stale)\n    ELSE 'Измерения поступают' END FROM plug\n) statuses ORDER BY pos"
+          "rawSql": "WITH host AS (SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN 1 ELSE 0\n  END AS value),\nserial AS (SELECT CASE\n  WHEN hb.ts IS NULL OR hb.ts <= now() - interval '3 minutes' THEN 'offline'\n  WHEN cur.value IS NULL OR lower(cur.value) IN ('none', 'unknown', '') THEN 'нет данных'\n  ELSE cur.value\nEND AS value\nFROM (SELECT (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) AS ts) hb\nLEFT JOIN LATERAL (\n  SELECT e.value #>> '{}' AS value\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '35/1/5' AND e.ts <= now()\n  ORDER BY e.ts DESC\n  LIMIT 1\n) cur ON true),\nprotection AS (SELECT CASE\n  WHEN hb.ts IS NULL OR hb.ts <= now() - interval '3 minutes' THEN 'offline'\n  WHEN cur.value IS NULL OR lower(cur.value) IN ('none', 'unknown', '') THEN 'нет данных'\n  ELSE cur.value\nEND AS value\nFROM (SELECT (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) AS ts) hb\nLEFT JOIN LATERAL (\n  SELECT e.value #>> '{}' AS value\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '35/1/6' AND e.ts <= now()\n  ORDER BY e.ts DESC\n  LIMIT 1\n) cur ON true),\nplug AS (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest)\nSELECT label AS \"Что проверяется\", status AS \"Состояние\"\nFROM (\n  SELECT 1 AS pos, 'Связь с сервером' AS label,\n    CASE WHEN value = 1 THEN 'На связи'\n         ELSE 'Нет связи или измерений более 3 минут' END AS status FROM host\n  UNION ALL\n  SELECT 2, 'Охлаждение',\n    CASE WHEN (SELECT value FROM host) = 0 THEN 'Нет связи с сервером'\n         WHEN value = 'connected' THEN 'Подключён'\n         WHEN value = 'error' THEN 'Ошибка подключения'\n         WHEN value = 'offline' THEN 'Нет связи'\n         ELSE 'Нет подтверждения подключения' END FROM serial\n  UNION ALL\n  SELECT 3, 'Защита от перегрева',\n    CASE WHEN (SELECT value FROM host) = 0 THEN 'Нет связи с сервером'\n         WHEN value = 'monitoring' THEN 'Активна'\n         WHEN value = 'sensor_unavailable' THEN 'Датчик температуры недоступен'\n         WHEN value = 'alarm' THEN 'Сработала защита'\n         ELSE 'Нет подтверждения работы защиты' END FROM protection\n  UNION ALL\n  SELECT 4, 'Данные розетки',\n    CASE WHEN bool_or(is_stale) THEN 'Нет измерений более 10 минут · ' ||\n      string_agg(lower(channel), ', ' ORDER BY ga) FILTER (WHERE is_stale)\n    ELSE 'Поступают' END FROM plug\n) statuses ORDER BY pos"
         }
       ],
       "description": "Связь с сервером подтверждают измерения за 3 минуты. Для розетки проверяются все четыре канала за 10 минут.",
@@ -163,21 +134,29 @@
                 }
               },
               {
+                "id": "custom.wrapText",
+                "value": true
+              },
+              {
                 "id": "mappings",
                 "value": [
                   {
                     "type": "value",
                     "options": {
-                      "Измерения поступают": {
-                        "text": "Измерения поступают",
+                      "На связи": {
+                        "text": "На связи",
                         "color": "green"
                       },
                       "Подключён": {
                         "text": "Подключён",
                         "color": "green"
                       },
-                      "Контролирует перегрев": {
-                        "text": "Контролирует перегрев",
+                      "Активна": {
+                        "text": "Активна",
+                        "color": "green"
+                      },
+                      "Поступают": {
+                        "text": "Поступают",
                         "color": "green"
                       }
                     }
@@ -194,7 +173,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 260
+                "value": 170
               }
             ]
           }
@@ -214,17 +193,17 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 4,
-        "w": 8,
-        "x": 0,
-        "y": 8
+        "x": 8,
+        "y": 0,
+        "w": 5,
+        "h": 3
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN (\n      SELECT CASE WHEN (e.value #>> '{}')::double precision < 0 THEN NULL ELSE (e.value #>> '{}')::double precision END\n      FROM events e\n      WHERE e.house_id = 'house' AND e.ga = '35/1/2'\n      ORDER BY e.ts DESC\n      LIMIT 1\n    )\n    ELSE NULL\n  END AS value"
+          "rawSql": "SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN (\n      SELECT CASE WHEN (e.value #>> '{}')::double precision < 0 THEN NULL ELSE (e.value #>> '{}')::double precision END\n      FROM events e\n      WHERE e.house_id = 'house' AND e.ga = '35/1/2' AND e.ts <= now()\n      ORDER BY e.ts DESC\n      LIMIT 1\n    )\n    ELSE NULL\n  END AS value"
         }
       ],
       "fieldConfig": {
@@ -234,7 +213,7 @@
             "mode": "thresholds"
           },
           "unit": "celsius",
-          "noValue": "offline",
+          "noValue": "Нет данных",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -259,7 +238,19 @@
                 "value": 80.1
               }
             ]
-          }
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ]
         }
       },
       "options": {
@@ -275,128 +266,48 @@
       "description": "GA 35/1/2. −1 = нет данных. Зелёный <60 · жёлтый 60–75 · оранжевый 75–80 · красный >80. Защита GPU 84 °C."
     },
     {
-      "id": 5,
+      "id": 28,
       "type": "stat",
-      "title": "RPM",
+      "title": "Загрузка GPU",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 4,
-        "w": 8,
-        "x": 8,
-        "y": 8
+        "x": 13,
+        "y": 0,
+        "w": 5,
+        "h": 3
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN (\n      SELECT CASE WHEN (e.value #>> '{}')::double precision < 0 THEN NULL ELSE (e.value #>> '{}')::double precision END\n      FROM events e\n      WHERE e.house_id = 'house' AND e.ga = '35/1/3'\n      ORDER BY e.ts DESC\n      LIMIT 1\n    )\n    ELSE NULL\n  END AS value"
+          "rawSql": "SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN (\n      SELECT CASE WHEN (e.value #>> '{}')::double precision < 0 THEN NULL ELSE (e.value #>> '{}')::double precision END\n      FROM events e\n      WHERE e.house_id = 'house' AND e.ga = '35/1/8' AND e.ts <= now()\n      ORDER BY e.ts DESC\n      LIMIT 1\n    )\n    ELSE NULL\n  END AS value"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
           "color": {
-            "mode": "thresholds"
-          },
-          "noValue": "offline",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 0
-              },
-              {
-                "color": "yellow",
-                "value": 2000
-              },
-              {
-                "color": "orange",
-                "value": 2700
-              },
-              {
-                "color": "red",
-                "value": 3500
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "background",
-        "graphMode": "area",
-        "textMode": "auto"
-      },
-      "description": "GA 35/1/3. 0 = вентилятор стоит. −1 = нет данных. Красный <0 (−1 нет данных) или ≥3500 · зелёный 0–2000 · жёлтый 2000–2700 · оранжевый 2700–3500."
-    },
-    {
-      "id": 6,
-      "type": "stat",
-      "title": "PWM",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 8,
-        "x": 16,
-        "y": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN (\n      SELECT CASE WHEN (e.value #>> '{}')::double precision < 0 THEN NULL ELSE round((CASE WHEN (e.value #>> '{}')::double precision < 0 THEN -1 ELSE (e.value #>> '{}')::double precision / 255.0 * 100 END)::numeric, 0) END\n      FROM events e\n      WHERE e.house_id = 'house' AND e.ga = '35/1/4'\n      ORDER BY e.ts DESC\n      LIMIT 1\n    )\n    ELSE NULL\n  END AS value"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "blue"
           },
           "unit": "percent",
-          "noValue": "offline",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 0
-              },
-              {
-                "color": "yellow",
-                "value": 40
-              },
-              {
-                "color": "orange",
-                "value": 55
-              },
-              {
-                "color": "red",
-                "value": 70
+          "noValue": "Нет данных",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
               }
-            ]
-          }
+            }
+          ]
         }
       },
       "options": {
@@ -405,55 +316,11 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background",
-        "graphMode": "area",
+        "colorMode": "value",
+        "graphMode": "none",
         "textMode": "auto"
       },
-      "description": "GA 35/1/4. Доля команды 0…255. −1 = нет данных. Зелёный 0–40% · жёлтый 40–55% · оранжевый 55–70% · красный ≥70% (≈ PWM 180)."
-    },
-    {
-      "id": 10,
-      "type": "stat",
-      "title": "VRAM занято",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 0,
-        "y": 12
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN (\n      SELECT CASE WHEN (e.value #>> '{}')::double precision < 0 THEN NULL ELSE (e.value #>> '{}')::double precision END\n      FROM events e\n      WHERE e.house_id = 'house' AND e.ga = '35/1/9'\n      ORDER BY e.ts DESC\n      LIMIT 1\n    )\n    ELSE NULL\n  END AS value"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "color": {
-            "mode": "thresholds"
-          },
-          "unit": "suffix:GiB из 64 GiB",
-          "noValue": "нет данных"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "background",
-        "graphMode": "area",
-        "textMode": "auto"
-      },
-      "description": "GA 35/1/9 used. Всего на карте 64 GiB."
+      "description": "Занятость GPU сейчас. Ноль означает простой."
     },
     {
       "id": 11,
@@ -464,17 +331,17 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 4,
+        "x": 18,
+        "y": 0,
         "w": 6,
-        "x": 6,
-        "y": 12
+        "h": 3
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN (\n      SELECT CASE\n        WHEN (e.value #>> '{}')::double precision < 0 THEN NULL\n        ELSE round((64.0 - (e.value #>> '{}')::double precision)::numeric, 2)\n      END\n      FROM events e\n      WHERE e.house_id = 'house' AND e.ga = '35/1/9'\n      ORDER BY e.ts DESC\n      LIMIT 1\n    )\n    ELSE NULL\n  END AS value"
+          "rawSql": "SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN (\n      SELECT CASE\n        WHEN (e.value #>> '{}')::double precision < 0 THEN NULL\n        ELSE round((64.0 - (e.value #>> '{}')::double precision)::numeric, 2)\n      END\n      FROM events e\n      WHERE e.house_id = 'house' AND e.ga = '35/1/9' AND e.ts <= now()\n      ORDER BY e.ts DESC\n      LIMIT 1\n    )\n    ELSE NULL\n  END AS value"
         }
       ],
       "fieldConfig": {
@@ -484,7 +351,7 @@
             "mode": "thresholds"
           },
           "unit": "suffix:GiB",
-          "noValue": "offline",
+          "noValue": "Нет данных",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -509,7 +376,19 @@
                 "value": 16
               }
             ]
-          }
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ]
         }
       },
       "options": {
@@ -525,14 +404,570 @@
       "description": "Свободно = 64 − занято (35/1/9). Отдельного GA free нет. Зелёный ≥16 · жёлтый ≥8 · оранжевый ≥4 · красный <4."
     },
     {
+      "id": 5,
+      "type": "stat",
+      "title": "RPM",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 3,
+        "w": 5,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN (\n      SELECT CASE WHEN (e.value #>> '{}')::double precision < 0 THEN NULL ELSE (e.value #>> '{}')::double precision END\n      FROM events e\n      WHERE e.house_id = 'house' AND e.ga = '35/1/3' AND e.ts <= now()\n      ORDER BY e.ts DESC\n      LIMIT 1\n    )\n    ELSE NULL\n  END AS value"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "noValue": "Нет данных",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "yellow",
+                "value": 2000
+              },
+              {
+                "color": "orange",
+                "value": 2700
+              },
+              {
+                "color": "red",
+                "value": 3500
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "description": "GA 35/1/3. 0 = вентилятор стоит. −1 = нет данных. Красный <0 (−1 нет данных) или ≥3500 · зелёный 0–2000 · жёлтый 2000–2700 · оранжевый 2700–3500."
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "PWM",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "x": 13,
+        "y": 3,
+        "w": 5,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN (\n      SELECT CASE WHEN (e.value #>> '{}')::double precision < 0 THEN NULL ELSE round((CASE WHEN (e.value #>> '{}')::double precision < 0 THEN -1 ELSE (e.value #>> '{}')::double precision / 255.0 * 100 END)::numeric, 0) END\n      FROM events e\n      WHERE e.house_id = 'house' AND e.ga = '35/1/4' AND e.ts <= now()\n      ORDER BY e.ts DESC\n      LIMIT 1\n    )\n    ELSE NULL\n  END AS value"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "percent",
+          "noValue": "Нет данных",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "yellow",
+                "value": 40
+              },
+              {
+                "color": "orange",
+                "value": 55
+              },
+              {
+                "color": "red",
+                "value": 70
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "description": "GA 35/1/4. Доля команды 0…255. −1 = нет данных. Зелёный 0–40% · жёлтый 40–55% · оранжевый 55–70% · красный ≥70% (≈ PWM 180)."
+    },
+    {
+      "id": 29,
+      "type": "stat",
+      "title": "Мощность GPU",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 3,
+        "w": 6,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT now() AS time,\n  CASE\n    WHEN (\n  SELECT max(m.ts) FROM unnest(ARRAY['35/1/2', '35/1/3', '35/1/4', '35/1/8', '35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()\n    ORDER BY e.ts DESC LIMIT 1\n  ) m\n  WHERE (m.value #>> '{}')::double precision >= 0\n    AND NOT EXISTS (\n      SELECT 1 FROM (\n        SELECT e.value FROM events e WHERE e.house_id = 'house'\n          AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1\n      ) availability WHERE lower(availability.value #>> '{}') IN ('false','f','0')\n    )\n) > now() - interval '3 minutes'\n    THEN (\n      SELECT CASE WHEN (e.value #>> '{}')::double precision < 0 THEN NULL ELSE (e.value #>> '{}')::double precision END\n      FROM events e\n      WHERE e.house_id = 'house' AND e.ga = '35/1/10' AND e.ts <= now()\n      ORDER BY e.ts DESC\n      LIMIT 1\n    )\n    ELSE NULL\n  END AS value"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "unit": "suffix:Вт",
+          "noValue": "Нет данных",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      },
+      "description": "Потребление самой видеокарты. Общее потребление сервера измеряет розетка."
+    },
+    {
+      "id": 16,
+      "type": "row",
+      "title": "Розетка AI-SRV_Switcher",
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "Розетка",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT now() AS time, CASE\n  WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1\n  WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 0 END AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/6/6'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OFF",
+                  "color": "semi-dark-red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "ON",
+                  "color": "semi-dark-green",
+                  "index": 1
+                }
+              }
+            }
+          ]
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "Мощность",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 7,
+        "w": 5,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/20'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "unit": "suffix:Вт",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Устарело",
+                  "color": "red"
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "noValue": "Нет данных"
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "GA 35/1/20. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
+    },
+    {
+      "id": 19,
+      "type": "stat",
+      "title": "Ток",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 7,
+        "w": 5,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/21'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "unit": "suffix:А",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Устарело",
+                  "color": "red"
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "noValue": "Нет данных"
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "GA 35/1/21. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "Напряжение",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 7,
+        "w": 5,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/22'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "unit": "suffix:В",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Устарело",
+                  "color": "red"
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "noValue": "Нет данных"
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "GA 35/1/22. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
+    },
+    {
+      "id": 21,
+      "type": "stat",
+      "title": "Энергия",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "x": 19,
+        "y": 7,
+        "w": 5,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/23'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "unit": "suffix:кВт·ч",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Устарело",
+                  "color": "red"
+                }
+              }
+            },
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "noValue": "Нет данных"
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "GA 35/1/23. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
+    },
+    {
       "id": 12,
       "type": "row",
       "title": "История",
       "gridPos": {
-        "h": 1,
-        "w": 24,
         "x": 0,
-        "y": 16
+        "y": 10,
+        "w": 24,
+        "h": 1
       },
       "collapsed": false
     },
@@ -545,17 +980,17 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 10,
-        "w": 24,
         "x": 0,
-        "y": 17
+        "y": 11,
+        "w": 12,
+        "h": 9
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nin_range AS (\n  SELECT e.ts, g.ga, e.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/2','35/1/3','35/1/4']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts,e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts >= b.t0 AND e.ts <= b.t1\n  ) e\n),\nlast_before AS (\n  SELECT b.t0 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY[NULL::text]) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts < b.t0 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts < b.t0 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE z.ts >= b.t0 - interval '24 hours'\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t0\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n),\nlast_at_end AS (\n  SELECT b.t1 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY[NULL::text]) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts <= b.t1 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts <= b.t1 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE z.ts >= b.t1 - interval '24 hours'\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t1\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n)\nSELECT $__timeGroupAlias(e.ts, $__interval),\n  avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/2') AS \"Температура\",\n  avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/3') AS \"RPM\",\n  avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN CASE WHEN (e.value #>> '{}')::double precision < 0 THEN -1 ELSE (e.value #>> '{}')::double precision / 255.0 * 100 END END) FILTER (WHERE e.ga = '35/1/4') AS \"PWM %\"\nFROM (\n  SELECT * FROM in_range UNION ALL SELECT * FROM last_before UNION ALL SELECT * FROM last_at_end\n) e GROUP BY 1 ORDER BY 1"
+          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nin_range AS (\n  SELECT e.ts, g.ga, e.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/2','35/1/3','35/1/4']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts,e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts >= b.t0 AND e.ts <= b.t1\n  ) e\n),\nlast_before AS (\n  SELECT b.t0 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/2','35/1/3','35/1/4']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts < b.t0 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts < b.t0 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE EXISTS (\n      SELECT 1 FROM unnest(ARRAY['35/1/2','35/1/3','35/1/4','35/1/8','35/1/10']) h(ga)\n      CROSS JOIN LATERAL (SELECT e.ts,e.value FROM events e\n        WHERE e.house_id='house' AND e.ga=h.ga AND e.ts <= b.t0\n        ORDER BY e.ts DESC LIMIT 1) heartbeat\n      WHERE heartbeat.ts > b.t0 - interval '3 minutes'\n        AND (heartbeat.value #>> '{}')::double precision >= 0\n    )\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t0\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n),\nlast_at_end AS (\n  SELECT b.t1 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/2','35/1/3','35/1/4']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts <= b.t1 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts <= b.t1 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE EXISTS (\n      SELECT 1 FROM unnest(ARRAY['35/1/2','35/1/3','35/1/4','35/1/8','35/1/10']) h(ga)\n      CROSS JOIN LATERAL (SELECT e.ts,e.value FROM events e\n        WHERE e.house_id='house' AND e.ga=h.ga AND e.ts <= b.t1\n        ORDER BY e.ts DESC LIMIT 1) heartbeat\n      WHERE heartbeat.ts > b.t1 - interval '3 minutes'\n        AND (heartbeat.value #>> '{}')::double precision >= 0\n    )\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t1\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n)\n, measured AS (\n  SELECT $__timeGroupAlias(e.ts, $__interval), e.ga,\n    CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) THEN -1\n         ELSE (array_agg((e.value #>> '{}')::double precision ORDER BY e.ts DESC))[1] END AS value\n  FROM (\n  SELECT * FROM in_range UNION ALL SELECT * FROM last_before UNION ALL SELECT * FROM last_at_end\n  UNION ALL\n  SELECT offline.ts, g.ga, '-1'::jsonb FROM bounds b\n  CROSS JOIN unnest(ARRAY['35/1/2','35/1/3','35/1/4']) g(ga)\n  JOIN events offline ON offline.house_id='house' AND offline.ga='35/1/1'\n    AND offline.ts >= b.t0 AND offline.ts <= b.t1\n    AND lower(offline.value #>> '{}') IN ('false','f','0')\n  ) e GROUP BY 1,2\n), grid AS (\n  SELECT t.time, g.ga, m.value\n  FROM (SELECT DISTINCT time FROM measured) t\n  CROSS JOIN unnest(ARRAY['35/1/2','35/1/3','35/1/4']) g(ga)\n  LEFT JOIN measured m ON m.time=t.time AND m.ga=g.ga\n), segments AS (\n  SELECT *, count(value) OVER (PARTITION BY ga ORDER BY time) AS segment\n  FROM grid\n), held AS (\n  SELECT time, ga, to_jsonb(max(value) OVER (PARTITION BY ga,segment)) AS value\n  FROM segments\n)\nSELECT e.time AS time,\n  CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) FILTER (WHERE e.ga = '35/1/2') THEN NULL ELSE avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/2') END AS \"Температура\",\n  CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) FILTER (WHERE e.ga = '35/1/3') THEN NULL ELSE avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/3') END AS \"RPM\",\n  CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) FILTER (WHERE e.ga = '35/1/4') THEN NULL ELSE avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN CASE WHEN (e.value #>> '{}')::double precision < 0 THEN -1 ELSE (e.value #>> '{}')::double precision / 255.0 * 100 END END) FILTER (WHERE e.ga = '35/1/4') END AS \"PWM %\"\nFROM held e GROUP BY e.time ORDER BY e.time"
         }
       ],
       "fieldConfig": {
@@ -686,7 +1121,7 @@
           "sort": "none"
         }
       },
-      "description": "−1 = нет данных: разрыв, не физическое измерение. Температура: <60 зелёный, 60–75 жёлтый, 75–80 оранжевый, >80 красный. Защита GPU 84 °C — без Telegram-алерта в этой волне."
+      "description": "−1 = нет данных: разрыв, не физическое измерение. Температура: <60 зелёный, 60–75 жёлтый, 75–80 оранжевый, >80 красный. Защита GPU 84 °C."
     },
     {
       "id": 14,
@@ -697,17 +1132,17 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 27
+        "x": 12,
+        "y": 11,
+        "w": 12,
+        "h": 9
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nin_range AS (\n  SELECT e.ts, g.ga, e.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/8','35/1/9','35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts,e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts >= b.t0 AND e.ts <= b.t1\n  ) e\n),\nlast_before AS (\n  SELECT b.t0 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/9']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts < b.t0 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts < b.t0 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE z.ts >= b.t0 - interval '24 hours'\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t0\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n),\nlast_at_end AS (\n  SELECT b.t1 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/9']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts <= b.t1 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts <= b.t1 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE z.ts >= b.t1 - interval '24 hours'\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t1\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n)\nSELECT $__timeGroupAlias(e.ts, $__interval),\n  avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/8') AS \"GPU %\",\n  avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/9') AS \"VRAM GiB\",\n  avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/10') AS \"Мощность\"\nFROM (\n  SELECT * FROM in_range UNION ALL SELECT * FROM last_before UNION ALL SELECT * FROM last_at_end\n) e GROUP BY 1 ORDER BY 1"
+          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nin_range AS (\n  SELECT e.ts, g.ga, e.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/8','35/1/9','35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts,e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts >= b.t0 AND e.ts <= b.t1\n  ) e\n),\nlast_before AS (\n  SELECT b.t0 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/8','35/1/9','35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts < b.t0 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts < b.t0 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE EXISTS (\n      SELECT 1 FROM unnest(ARRAY['35/1/2','35/1/3','35/1/4','35/1/8','35/1/10']) h(ga)\n      CROSS JOIN LATERAL (SELECT e.ts,e.value FROM events e\n        WHERE e.house_id='house' AND e.ga=h.ga AND e.ts <= b.t0\n        ORDER BY e.ts DESC LIMIT 1) heartbeat\n      WHERE heartbeat.ts > b.t0 - interval '3 minutes'\n        AND (heartbeat.value #>> '{}')::double precision >= 0\n    )\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t0\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n),\nlast_at_end AS (\n  SELECT b.t1 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/8','35/1/9','35/1/10']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts <= b.t1 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts <= b.t1 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE EXISTS (\n      SELECT 1 FROM unnest(ARRAY['35/1/2','35/1/3','35/1/4','35/1/8','35/1/10']) h(ga)\n      CROSS JOIN LATERAL (SELECT e.ts,e.value FROM events e\n        WHERE e.house_id='house' AND e.ga=h.ga AND e.ts <= b.t1\n        ORDER BY e.ts DESC LIMIT 1) heartbeat\n      WHERE heartbeat.ts > b.t1 - interval '3 minutes'\n        AND (heartbeat.value #>> '{}')::double precision >= 0\n    )\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t1\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n)\n, measured AS (\n  SELECT $__timeGroupAlias(e.ts, $__interval), e.ga,\n    CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) THEN -1\n         ELSE (array_agg((e.value #>> '{}')::double precision ORDER BY e.ts DESC))[1] END AS value\n  FROM (\n  SELECT * FROM in_range UNION ALL SELECT * FROM last_before UNION ALL SELECT * FROM last_at_end\n  UNION ALL\n  SELECT offline.ts, g.ga, '-1'::jsonb FROM bounds b\n  CROSS JOIN unnest(ARRAY['35/1/8','35/1/9','35/1/10']) g(ga)\n  JOIN events offline ON offline.house_id='house' AND offline.ga='35/1/1'\n    AND offline.ts >= b.t0 AND offline.ts <= b.t1\n    AND lower(offline.value #>> '{}') IN ('false','f','0')\n  ) e GROUP BY 1,2\n), grid AS (\n  SELECT t.time, g.ga, m.value\n  FROM (SELECT DISTINCT time FROM measured) t\n  CROSS JOIN unnest(ARRAY['35/1/8','35/1/9','35/1/10']) g(ga)\n  LEFT JOIN measured m ON m.time=t.time AND m.ga=g.ga\n), segments AS (\n  SELECT *, count(value) OVER (PARTITION BY ga ORDER BY time) AS segment\n  FROM grid\n), held AS (\n  SELECT time, ga, to_jsonb(max(value) OVER (PARTITION BY ga,segment)) AS value\n  FROM segments\n)\nSELECT e.time AS time,\n  CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) FILTER (WHERE e.ga = '35/1/8') THEN NULL ELSE avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/8') END AS \"GPU %\",\n  CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) FILTER (WHERE e.ga = '35/1/9') THEN NULL ELSE avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/9') END AS \"VRAM GiB\",\n  CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) FILTER (WHERE e.ga = '35/1/10') THEN NULL ELSE avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/10') END AS \"Мощность\"\nFROM held e GROUP BY e.time ORDER BY e.time"
         }
       ],
       "fieldConfig": {
@@ -741,6 +1176,14 @@
               {
                 "id": "unit",
                 "value": "suffix:GiB"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "VRAM, GiB"
               }
             ]
           },
@@ -773,7 +1216,7 @@
           "sort": "none"
         }
       },
-      "description": "GA 35/1/8…10. −1 = разрыв / offline. 0% GPU = idle. VRAM шлётся редко (skip-unchanged): держим последнее значение на границах окна не дольше 24 ч и без пересечения offline."
+      "description": "GA 35/1/8…10. −1 = разрыв / offline. 0% GPU = idle. Неизменившиеся значения сохраняются при подтверждённой связи с сервером; отключения показаны разрывами."
     },
     {
       "id": 15,
@@ -784,17 +1227,17 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 8,
-        "w": 24,
         "x": 0,
-        "y": 35
+        "y": 20,
+        "w": 12,
+        "h": 8
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nin_range AS (\n  SELECT e.ts, g.ga, e.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/11','35/1/12','35/1/13']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts,e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts >= b.t0 AND e.ts <= b.t1\n  ) e\n),\nlast_before AS (\n  SELECT b.t0 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY[NULL::text]) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts < b.t0 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts < b.t0 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE z.ts >= b.t0 - interval '24 hours'\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t0\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n),\nlast_at_end AS (\n  SELECT b.t1 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY[NULL::text]) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts <= b.t1 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts <= b.t1 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE z.ts >= b.t1 - interval '24 hours'\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t1\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n)\nSELECT $__timeGroupAlias(e.ts, $__interval),\n  avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/11') AS \"CPU %\",\n  avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/12') AS \"RAM GiB\",\n  avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/13') AS \"Диск %\"\nFROM (\n  SELECT * FROM in_range UNION ALL SELECT * FROM last_before UNION ALL SELECT * FROM last_at_end\n) e GROUP BY 1 ORDER BY 1"
+          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT $__timeFrom()::timestamptz AS t0, $__timeTo()::timestamptz AS t1\n),\nin_range AS (\n  SELECT e.ts, g.ga, e.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/11','35/1/12','35/1/13']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT e.ts,e.value FROM events e\n    WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts >= b.t0 AND e.ts <= b.t1\n  ) e\n),\nlast_before AS (\n  SELECT b.t0 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/11','35/1/12','35/1/13']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts < b.t0 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts < b.t0 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE EXISTS (\n      SELECT 1 FROM unnest(ARRAY['35/1/2','35/1/3','35/1/4','35/1/8','35/1/10']) h(ga)\n      CROSS JOIN LATERAL (SELECT e.ts,e.value FROM events e\n        WHERE e.house_id='house' AND e.ga=h.ga AND e.ts <= b.t0\n        ORDER BY e.ts DESC LIMIT 1) heartbeat\n      WHERE heartbeat.ts > b.t0 - interval '3 minutes'\n        AND (heartbeat.value #>> '{}')::double precision >= 0\n    )\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t0\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n),\nlast_at_end AS (\n  SELECT b.t1 AS ts,g.ga,z.value FROM bounds b CROSS JOIN unnest(ARRAY['35/1/11','35/1/12','35/1/13']) g(ga)\n  CROSS JOIN LATERAL (\n    SELECT v.ts,v.value FROM (\n      (SELECT e.ts,e.value FROM events e WHERE e.house_id='house' AND e.ga=g.ga\n       AND e.ts <= b.t1 ORDER BY e.ts DESC LIMIT 1)\n      UNION ALL\n      (SELECT cs.ts,cs.value FROM current_state cs WHERE cs.house_id='house'\n       AND replace(cs.ga,'-','/')=g.ga AND cs.ts <= b.t1 ORDER BY cs.ts DESC LIMIT 1)\n    ) v ORDER BY v.ts DESC LIMIT 1\n  ) z WHERE EXISTS (\n      SELECT 1 FROM unnest(ARRAY['35/1/2','35/1/3','35/1/4','35/1/8','35/1/10']) h(ga)\n      CROSS JOIN LATERAL (SELECT e.ts,e.value FROM events e\n        WHERE e.house_id='house' AND e.ga=h.ga AND e.ts <= b.t1\n        ORDER BY e.ts DESC LIMIT 1) heartbeat\n      WHERE heartbeat.ts > b.t1 - interval '3 minutes'\n        AND (heartbeat.value #>> '{}')::double precision >= 0\n    )\n    AND NOT EXISTS (SELECT 1 FROM events offline WHERE offline.house_id='house'\n      AND offline.ga='35/1/1' AND offline.ts > z.ts AND offline.ts <= b.t1\n      AND lower(offline.value #>> '{}') IN ('false','f','0'))\n)\n, measured AS (\n  SELECT $__timeGroupAlias(e.ts, $__interval), e.ga,\n    CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) THEN -1\n         ELSE (array_agg((e.value #>> '{}')::double precision ORDER BY e.ts DESC))[1] END AS value\n  FROM (\n  SELECT * FROM in_range UNION ALL SELECT * FROM last_before UNION ALL SELECT * FROM last_at_end\n  UNION ALL\n  SELECT offline.ts, g.ga, '-1'::jsonb FROM bounds b\n  CROSS JOIN unnest(ARRAY['35/1/11','35/1/12','35/1/13']) g(ga)\n  JOIN events offline ON offline.house_id='house' AND offline.ga='35/1/1'\n    AND offline.ts >= b.t0 AND offline.ts <= b.t1\n    AND lower(offline.value #>> '{}') IN ('false','f','0')\n  ) e GROUP BY 1,2\n), grid AS (\n  SELECT t.time, g.ga, m.value\n  FROM (SELECT DISTINCT time FROM measured) t\n  CROSS JOIN unnest(ARRAY['35/1/11','35/1/12','35/1/13']) g(ga)\n  LEFT JOIN measured m ON m.time=t.time AND m.ga=g.ga\n), segments AS (\n  SELECT *, count(value) OVER (PARTITION BY ga ORDER BY time) AS segment\n  FROM grid\n), held AS (\n  SELECT time, ga, to_jsonb(max(value) OVER (PARTITION BY ga,segment)) AS value\n  FROM segments\n)\nSELECT e.time AS time,\n  CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) FILTER (WHERE e.ga = '35/1/11') THEN NULL ELSE avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/11') END AS \"CPU %\",\n  CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) FILTER (WHERE e.ga = '35/1/12') THEN NULL ELSE avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/12') END AS \"RAM GiB\",\n  CASE WHEN bool_or((e.value #>> '{}')::double precision < 0) FILTER (WHERE e.ga = '35/1/13') THEN NULL ELSE avg(CASE WHEN (e.value #>> '{}')::double precision >= 0 THEN (e.value #>> '{}')::double precision END) FILTER (WHERE e.ga = '35/1/13') END AS \"Диск %\"\nFROM held e GROUP BY e.time ORDER BY e.time"
         }
       ],
       "fieldConfig": {
@@ -860,346 +1303,7 @@
           "sort": "none"
         }
       },
-      "description": "GA 35/1/11…13. −1 = просадка / offline."
-    },
-    {
-      "id": 16,
-      "type": "row",
-      "title": "Розетка AI-SRV_Switcher",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 43
-      },
-      "collapsed": false
-    },
-    {
-      "id": 17,
-      "type": "stat",
-      "title": "Розетка",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 0,
-        "y": 44
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT now() AS time, CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '32/6/6'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "OFF",
-                  "color": "semi-dark-red",
-                  "index": 0
-                },
-                "1": {
-                  "text": "ON",
-                  "color": "semi-dark-green",
-                  "index": 1
-                }
-              }
-            }
-          ]
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value"
-      },
-      "description": "GA 32/6/6 — status Zigbee-розетки AI-SRV_Switcher. Пишем в control 32/6/5, здесь только факт вкл/выкл."
-    },
-    {
-      "id": 18,
-      "type": "stat",
-      "title": "Мощность",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 5,
-        "x": 4,
-        "y": 44
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/20'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 0,
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "green"
-          },
-          "unit": "suffix:Вт",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "-1": {
-                  "text": "Устарело",
-                  "color": "red"
-                }
-              }
-            },
-            {
-              "type": "special",
-              "options": {
-                "match": "null",
-                "result": {
-                  "text": "Нет данных",
-                  "color": "red"
-                }
-              }
-            }
-          ],
-          "noValue": "Нет данных"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^value$/"
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value"
-      },
-      "description": "GA 35/1/20. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
-    },
-    {
-      "id": 19,
-      "type": "stat",
-      "title": "Ток",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 5,
-        "x": 9,
-        "y": 44
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/21'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "green"
-          },
-          "unit": "suffix:А",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "-1": {
-                  "text": "Устарело",
-                  "color": "red"
-                }
-              }
-            },
-            {
-              "type": "special",
-              "options": {
-                "match": "null",
-                "result": {
-                  "text": "Нет данных",
-                  "color": "red"
-                }
-              }
-            }
-          ],
-          "noValue": "Нет данных"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^value$/"
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value"
-      },
-      "description": "GA 35/1/21. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
-    },
-    {
-      "id": 20,
-      "type": "stat",
-      "title": "Напряжение",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 5,
-        "x": 14,
-        "y": 44
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/22'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "green"
-          },
-          "unit": "suffix:В",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "-1": {
-                  "text": "Устарело",
-                  "color": "red"
-                }
-              }
-            },
-            {
-              "type": "special",
-              "options": {
-                "match": "null",
-                "result": {
-                  "text": "Нет данных",
-                  "color": "red"
-                }
-              }
-            }
-          ],
-          "noValue": "Нет данных"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^value$/"
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value"
-      },
-      "description": "GA 35/1/22. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
-    },
-    {
-      "id": 21,
-      "type": "stat",
-      "title": "Энергия",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 5,
-        "x": 19,
-        "y": 44
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT CASE WHEN c.last_ts IS NULL THEN NULL\n            WHEN c.is_stale THEN -1\n            ELSE (c.last_value #>> '{}')::double precision END AS value,\n       (c.last_value #>> '{}')::double precision AS \"Последнее показание\",\n       c.last_ts AS \"Время измерения\"\nFROM (WITH channels(channel, ga) AS (\n  VALUES ('Мощность', '35/1/20'), ('Ток', '35/1/21'),\n         ('Напряжение', '35/1/22'), ('Энергия', '35/1/23')\n), latest AS (\n  SELECT c.channel, c.ga, e.ts AS last_ts, e.value AS last_value\n  FROM channels c\n  LEFT JOIN LATERAL (\n    SELECT e.ts, e.value FROM events e\n    WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n      AND e.ga = c.ga AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n      AND e.ts <= now()\n      AND CASE WHEN jsonb_typeof(e.value) = 'number'\n               THEN (e.value #>> '{}')::numeric >= 0 ELSE false END\n    ORDER BY e.ts DESC, e.id DESC LIMIT 1\n  ) e ON true\n)\nSELECT channel, ga, last_ts, last_value,\n       (last_ts IS NULL OR last_ts < now() - interval '10 minutes') AS is_stale\nFROM latest) c\nWHERE c.ga = '35/1/23'"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "green"
-          },
-          "unit": "suffix:кВт·ч",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "-1": {
-                  "text": "Устарело",
-                  "color": "red"
-                }
-              }
-            },
-            {
-              "type": "special",
-              "options": {
-                "match": "null",
-                "result": {
-                  "text": "Нет данных",
-                  "color": "red"
-                }
-              }
-            }
-          ],
-          "noValue": "Нет данных"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^value$/"
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value"
-      },
-      "description": "GA 35/1/23. Показание розетки за последние 10 минут. Последнее полученное значение и его время доступны в инспекторе данных."
+      "description": "Загрузка CPU, занятая RAM и заполнение диска. Пропуски измерений показаны разрывами."
     },
     {
       "id": 22,
@@ -1210,17 +1314,17 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 8,
+        "x": 12,
+        "y": 20,
         "w": 12,
-        "x": 0,
-        "y": 48
+        "h": 8
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/20') AS \"Мощность\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/21') AS \"Ток\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/22') AS \"Напряжение\"\nFROM events e\nWHERE e.house_id = 'house' AND e.ga IN ('35/1/20','35/1/21','35/1/22') AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+          "rawSql": "SELECT $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/20') AS \"Мощность\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/21') AS \"Ток\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/22') AS \"Напряжение\"\nFROM events e\nWHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n  AND e.type IN ('knx.groupwrite', 'knx.groupresponse') AND e.ts <= now()\n  AND CASE WHEN jsonb_typeof(e.value) = 'number'\n           THEN (e.value #>> '{}')::numeric >= 0 ELSE false END AND e.ga IN ('35/1/20','35/1/21','35/1/22') AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -1293,52 +1397,6 @@
       "description": "GA 35/1/20–22 розетки AI-SRV_Switcher (Вт / А / В). Не путать с мощностью GPU 35/1/10."
     },
     {
-      "id": 23,
-      "type": "timeseries",
-      "title": "Розетка: энергия, кВт·ч",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 48
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "SELECT $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/23') AS \"Энергия\"\nFROM events e\nWHERE e.house_id = 'house' AND e.ga IN ('35/1/23') AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 0,
-            "spanNulls": false,
-            "insertNulls": 7200000,
-            "lineInterpolation": "linear"
-          },
-          "unit": "suffix:kWh"
-        }
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "description": "GA 35/1/23 — накопленная энергия розетки AI-SRV_Switcher."
-    },
-    {
       "id": 24,
       "type": "timeseries",
       "title": "Энергия розетки по дням",
@@ -1347,17 +1405,17 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 8,
-        "w": 24,
         "x": 0,
-        "y": 56
+        "y": 28,
+        "w": 12,
+        "h": 8
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "WITH samples AS (\n  SELECT e.ts, (e.value #>> '{}')::double precision AS val,\n    lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n    lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '35/1/23'\n    AND $__timeFilter(e.ts)\n), deltas AS (\n  SELECT *, date_trunc('day', ts AT TIME ZONE 'Europe/Moscow') AS day\n  FROM samples\n)\nSELECT day AT TIME ZONE 'Europe/Moscow' AS time,\n  sum(val - prev_v) FILTER (WHERE val >= prev_v AND ts - prev_ts <= interval '2 hours'\n    AND date_trunc('day', prev_ts AT TIME ZONE 'Europe/Moscow') = day) AS \"Учтено, кВт·ч\",\n  sum(extract(epoch FROM ts - prev_ts)) FILTER (WHERE val >= prev_v\n    AND ts - prev_ts <= interval '2 hours'\n    AND date_trunc('day', prev_ts AT TIME ZONE 'Europe/Moscow') = day) / 3600.0 AS \"Покрытие, ч\"\nFROM deltas GROUP BY day ORDER BY day"
+          "rawSql": "WITH samples AS (\n  SELECT e.ts, (e.value #>> '{}')::double precision AS val,\n    lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n    lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n  AND e.type IN ('knx.groupwrite', 'knx.groupresponse') AND e.ts <= now()\n  AND CASE WHEN jsonb_typeof(e.value) = 'number'\n           THEN (e.value #>> '{}')::numeric >= 0 ELSE false END AND e.ga = '35/1/23'\n    AND $__timeFilter(e.ts)\n), deltas AS (\n  SELECT *, date_trunc('day', ts AT TIME ZONE 'Europe/Moscow') AS day\n  FROM samples\n)\nSELECT day AT TIME ZONE 'Europe/Moscow' AS time,\n  sum(val - prev_v) FILTER (WHERE val >= prev_v AND ts - prev_ts <= interval '2 hours'\n    AND date_trunc('day', prev_ts AT TIME ZONE 'Europe/Moscow') = day) AS \"Учтено, кВт·ч\",\n  sum(extract(epoch FROM ts - prev_ts)) FILTER (WHERE val >= prev_v\n    AND ts - prev_ts <= interval '2 hours'\n    AND date_trunc('day', prev_ts AT TIME ZONE 'Europe/Moscow') = day) / 3600.0 AS \"Покрытие, ч\"\nFROM deltas GROUP BY day ORDER BY day"
         }
       ],
       "fieldConfig": {
@@ -1369,7 +1427,7 @@
             "drawStyle": "bars",
             "lineWidth": 0
           },
-          "unit": "suffix:kWh"
+          "unit": "suffix:кВт·ч"
         },
         "overrides": [
           {
@@ -1381,6 +1439,22 @@
               {
                 "id": "unit",
                 "value": "h"
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.axisSoftMax",
+                "value": 24
               },
               {
                 "id": "custom.axisPlacement",
@@ -1404,18 +1478,6 @@
       "description": "Только учтённые дельты счётчика внутри суток МСК и выбранного периода. Покрытие в часах показано отдельно; неполные сутки не являются суточным расходом. Пропуски >2 ч, сбросы и переходы суток не учитываются."
     },
     {
-      "id": 25,
-      "type": "row",
-      "title": "Авария",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 64
-      },
-      "collapsed": false
-    },
-    {
       "id": 26,
       "type": "table",
       "title": "Последняя авария",
@@ -1424,10 +1486,10 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 4,
-        "w": 24,
-        "x": 0,
-        "y": 65
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 8
       },
       "targets": [
         {
