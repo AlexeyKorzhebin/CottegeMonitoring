@@ -46,6 +46,38 @@ def test_battery_missing_differs_from_zero_and_age_is_event_based():
     assert next(p for p in panels if p["type"] == "timeseries")["id"] == 5
 
 
+def test_battery_freshness_uses_numeric_events_not_snapshot_time():
+    import os
+    import shlex
+    import subprocess
+    import pytest
+
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL for battery freshness fixture")
+    panel = next(p for p in generator().batteries()["panels"] if p["title"] == "Батарейки")
+    sql = panel["targets"][0]["rawSql"]
+    fixture = """WITH objects(house_id,ga,name,tags) AS (VALUES
+      ('house','test/recent','recent','battery'), ('house','test/old','old','battery'),
+      ('house','test/missing','missing','battery')
+    ), current_state(house_id,ga,value,ts) AS (VALUES
+      ('house','test/recent','0'::jsonb,now()), ('house','test/old','90'::jsonb,now()),
+      ('house','test/missing','80'::jsonb,now())
+    ), events(house_id,ga,type,value,ts) AS (VALUES
+      ('house','test/recent','knx.groupwrite','0'::jsonb,now()-interval '1 hour'),
+      ('house','test/old','knx.groupresponse','90'::jsonb,now()-interval '25 hours'),
+      ('house','test/old','knx.groupwrite','"invalid"'::jsonb,now())
+    ), result AS (""" + sql + """)
+    SELECT count(*) FILTER (WHERE "Заряд"=0 AND "Свежесть KNX"='Свежие данные'),
+      count(*) FILTER (WHERE "Заряд" IS NULL AND "Последний заряд без свежих данных" IN (80,90)
+        AND "Свежесть KNX"='Нет свежих данных') FROM result;"""
+    result = subprocess.run([*shlex.split(command), "-XqAt", "-v", "ON_ERROR_STOP=1"],
+                            input=fixture, text=True, capture_output=True, check=True)
+    assert result.stdout.strip() == "1|2"
+    override = next(o for o in panel["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Свежесть KNX")
+    assert any(p["id"] == "mappings" and p["value"][0]["options"]["Нет свежих данных"]["color"] == "red" for p in override["properties"])
+
+
 def test_relay_missing_snapshot_is_unknown_instead_of_off():
     import os
     import shlex

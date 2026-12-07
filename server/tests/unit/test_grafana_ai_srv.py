@@ -320,3 +320,31 @@ def test_plug_calendar_retains_missing_days_and_russian_labels():
     rows = result.stdout.strip().splitlines()
     assert rows[0].startswith("01.12.2026|1|1.")
     assert rows[1:] == ["02.12.2026||", "03.12.2026||"]
+
+
+def test_host_recovers_after_old_offline_but_keeps_new_offline():
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL for availability recovery fixture")
+    mod = _load_generate_dashboards()
+    cases = [
+        # A fresh real measurement supersedes a historical offline notice.
+        ("5 minutes", "1 minute", "30", 1),
+        # A newer or simultaneous offline wins over the measurement.
+        ("10 seconds", "1 minute", "30", 0),
+        ("1 minute", "1 minute", "30", 0),
+        # An old measurement cannot claim fresh connection.
+        ("10 minutes", "5 minutes", "30", 0),
+        # Invalid / sentinel data cannot act as evidence of recovery.
+        ("5 minutes", "1 minute", "-1", 0),
+        ("5 minutes", "1 minute", '"invalid"', 0),
+    ]
+    for offline_age, reading_age, value, expected in cases:
+        fixture = f"""WITH events(house_id,ga,ts,value) AS (VALUES
+          ('house','35/1/1',now()-interval '{offline_age}','false'::jsonb),
+          ('house','35/1/2',now()-interval '{reading_age}','{value}'::jsonb),
+          ('house','35/1/1',now()+interval '1 minute','true'::jsonb)
+        ) SELECT value FROM ({mod._ai_srv_online_sql()}) q;"""
+        result = subprocess.run([*shlex.split(command), "-XqAt", "-v", "ON_ERROR_STOP=1"],
+                                input=fixture, text=True, capture_output=True, check=True)
+        assert result.stdout.strip() == str(expected), (offline_age, reading_age, value)

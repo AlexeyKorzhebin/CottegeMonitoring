@@ -174,7 +174,10 @@
         },
         "colorMode": "value",
         "graphMode": "none",
-        "textMode": "value"
+        "textMode": "value",
+        "text": {
+          "valueSize": 80
+        }
       },
       "description": "Последнее измерение за 15 минут, независимо от выбранного периода. Loadavg — среднее число задач, не процент загрузки CPU."
     },
@@ -250,7 +253,10 @@
         },
         "colorMode": "value",
         "graphMode": "none",
-        "textMode": "value"
+        "textMode": "value",
+        "text": {
+          "valueSize": 80
+        }
       },
       "description": "Последнее измерение за 15 минут, независимо от выбранного периода. Loadavg — среднее число задач, не процент загрузки CPU."
     },
@@ -326,7 +332,10 @@
         },
         "colorMode": "value",
         "graphMode": "none",
-        "textMode": "value"
+        "textMode": "value",
+        "text": {
+          "valueSize": 80
+        }
       },
       "description": "Последнее измерение за 15 минут, независимо от выбранного периода. Loadavg — среднее число задач, не процент загрузки CPU. Предупреждение в Telegram при load15 > 2,0 в течение 10 минут."
     },

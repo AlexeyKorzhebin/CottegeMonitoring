@@ -59,5 +59,7 @@ def test_load_generator_keeps_numeric_measurements_and_explicit_time_scopes():
     panels = {p['id']: p for p in g.lm_load()['panels']}
     for panel_id in (3, 4, 5, 8, 10):
         assert "jsonb_typeof(e.value) = 'number'" in panels[panel_id]['targets'][0]['rawSql']
+    for panel_id in (3, 4, 5):
+        assert panels[panel_id]['options']['text']['valueSize'] >= 80
     for panel_id in (3, 4, 5, 10):
         assert 'независимо от выбранного периода' in panels[panel_id]['description']

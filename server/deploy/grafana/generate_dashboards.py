@@ -2321,8 +2321,14 @@ def batteries():
             f"""
 SELECT
   {battery_name} AS "Устройство",
-  CASE WHEN jsonb_typeof(cs.value) = 'number'
+  CASE WHEN last_event.ts >= now() - interval '24 hours'
+         AND last_event.ts <= now() AND jsonb_typeof(cs.value) = 'number'
        THEN round((cs.value #>> '{{}}')::numeric, 0) END AS "Заряд",
+  CASE WHEN (last_event.ts IS NULL OR last_event.ts < now() - interval '24 hours' OR last_event.ts > now())
+         AND jsonb_typeof(cs.value) = 'number'
+       THEN round((cs.value #>> '{{}}')::numeric, 0) END AS "Последний заряд без свежих данных",
+  CASE WHEN last_event.ts >= now() - interval '24 hours' AND last_event.ts <= now()
+       THEN 'Свежие данные' ELSE 'Нет свежих данных' END AS "Свежесть KNX",
   cs.ts AS "Снимок обновлён",
   round(extract(epoch FROM (now() - last_event.ts)) / 3600, 1) AS "Часов без события KNX",
   to_char(last_event.ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') AS "Последнее событие KNX"
@@ -2341,7 +2347,7 @@ ORDER BY "Заряд" ASC NULLS LAST, "Устройство"
 """.strip(),
             description=(
                 "🟢 ≥50% · 🟡 20–49% · 🔴 <20%. "
-                "Время — последнее числовое событие KNX от Logic Machine; "
+                "Заряд окрашен только при числовом событии KNX за последние 24 часа; более старый заряд показан отдельно. Время — последнее числовое событие KNX от Logic Machine; "
                 "«Часов без события KNX» показывает давность значения; снимок может обновляться опросом. Пустой заряд — нет данных, 0% — измеренный ноль. Событие не подтверждает связь с самим Zigbee-датчиком. Время указано по Москве."
             ),
             field_config={
@@ -2352,11 +2358,40 @@ ORDER BY "Заряд" ASC NULLS LAST, "Устройство"
                         "properties": [
                             {"id": "unit", "value": "percent"},
                             {"id": "decimals", "value": 0},
+                            {"id": "custom.width", "value": 100},
                             {"id": "thresholds", "value": bat_thresholds},
                             {
                                 "id": "custom.cellOptions",
                                 "value": {"type": "color-background", "mode": "basic"},
                             },
+                        ],
+                    },
+                    {
+                        "matcher": {"id": "byName", "options": "Свежесть KNX"},
+                        "properties": [
+                            {"id": "displayName", "value": "Данные"},
+                            {"id": "custom.width", "value": 180},
+                            {"id": "mappings", "value": [{"type": "value", "options": {
+                                "Нет свежих данных": {"text": "Нет свежих данных", "color": "red"},
+                            }}]},
+                            {"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "basic"}},
+                        ],
+                    },
+                    {
+                        "matcher": {"id": "byName", "options": "Последний заряд без свежих данных"},
+                        "properties": [
+                            {"id": "displayName", "value": "Было"},
+                            {"id": "custom.width", "value": 80},
+                            {"id": "noValue", "value": "—"},
+                            {"id": "unit", "value": "percent"},
+                            {"id": "decimals", "value": 0},
+                        ],
+                    },
+                    {
+                        "matcher": {"id": "byName", "options": "Последнее событие KNX"},
+                        "properties": [
+                            {"id": "displayName", "value": "Последнее показание"},
+                            {"id": "custom.width", "value": 190},
                         ],
                     }
                 ],
@@ -2392,7 +2427,7 @@ ORDER BY e.ts""",
     battery_table = next(p for p in result["panels"] if p["type"] == "table")
     battery_table["options"] = {"cellHeight": "sm", "showHeader": True}
     battery_table["transformations"] = [{"id": "organize", "options": {
-        "excludeByName": {"Часов без события KNX": True},
+        "excludeByName": {"Часов без события KNX": True, "Снимок обновлён": True},
     }}]
     battery_table["fieldConfig"]["overrides"].append({
         "matcher": {"id": "byName", "options": "Снимок обновлён"},
@@ -2479,6 +2514,7 @@ def lm_load():
             description=description,
         )
         current["fieldConfig"]["defaults"]["thresholds"] = LOAD_THRESHOLDS
+        current["options"]["text"] = {"valueSize": 80}
         panels.append(current)
     y += 3
     ts = timeseries(
@@ -2652,12 +2688,14 @@ def _ai_srv_heartbeat_sql() -> str:
     WHERE e.house_id = 'house' AND e.ga = g.ga AND e.ts <= now()
     ORDER BY e.ts DESC LIMIT 1
   ) m
-  WHERE (m.value #>> '{{}}')::double precision >= 0
+  WHERE CASE WHEN jsonb_typeof(m.value) = 'number'
+             THEN (m.value #>> '{{}}')::double precision >= 0 ELSE false END
     AND NOT EXISTS (
       SELECT 1 FROM (
-        SELECT e.value FROM events e WHERE e.house_id = 'house'
+        SELECT e.ts, e.value FROM events e WHERE e.house_id = 'house'
           AND e.ga = '35/1/1' AND e.ts <= now() ORDER BY e.ts DESC LIMIT 1
       ) availability WHERE lower(availability.value #>> '{{}}') IN ('false','f','0')
+        AND availability.ts >= m.ts
     )
 )"""
 

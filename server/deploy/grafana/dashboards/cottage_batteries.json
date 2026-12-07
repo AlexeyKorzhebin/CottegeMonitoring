@@ -120,10 +120,10 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT\n  CASE o.ga WHEN '33/1/3' THEN 'Серверная' WHEN '33/1/6' THEN 'Спальня 1эт' WHEN '33/1/9' THEN 'Гостиная' WHEN '33/1/12' THEN 'Ванная 1эт' WHEN '33/1/15' THEN 'Кухня' WHEN '33/1/18' THEN 'Кабинет' WHEN '33/1/21' THEN 'Тим' WHEN '33/1/24' THEN 'Настя' WHEN '33/1/27' THEN 'Холл 2эт' WHEN '33/1/30' THEN 'Холл 1эт' WHEN '33/1/33' THEN 'Ванная 2эт' WHEN '33/1/36' THEN 'Гостевая' WHEN '32/7/15' THEN 'Датчик движения 1' ELSE replace(replace(o.name, 'zb_sensor_', ''), '_battery', '') END AS \"Устройство\",\n  CASE WHEN jsonb_typeof(cs.value) = 'number'\n       THEN round((cs.value #>> '{}')::numeric, 0) END AS \"Заряд\",\n  cs.ts AS \"Снимок обновлён\",\n  round(extract(epoch FROM (now() - last_event.ts)) / 3600, 1) AS \"Часов без события KNX\",\n  to_char(last_event.ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') AS \"Последнее событие KNX\"\nFROM objects o\nLEFT JOIN current_state cs ON cs.house_id = o.house_id AND replace(cs.ga, '-', '/') = o.ga\nLEFT JOIN LATERAL (\n  SELECT e.ts FROM events e\n  WHERE e.house_id = o.house_id AND e.ga = o.ga\n    AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n    AND jsonb_typeof(e.value) = 'number'\n  ORDER BY e.ts DESC LIMIT 1\n) last_event ON true\nWHERE o.house_id = 'house'\n  AND o.tags LIKE '%battery%'\nORDER BY \"Заряд\" ASC NULLS LAST, \"Устройство\""
+          "rawSql": "SELECT\n  CASE o.ga WHEN '33/1/3' THEN 'Серверная' WHEN '33/1/6' THEN 'Спальня 1эт' WHEN '33/1/9' THEN 'Гостиная' WHEN '33/1/12' THEN 'Ванная 1эт' WHEN '33/1/15' THEN 'Кухня' WHEN '33/1/18' THEN 'Кабинет' WHEN '33/1/21' THEN 'Тим' WHEN '33/1/24' THEN 'Настя' WHEN '33/1/27' THEN 'Холл 2эт' WHEN '33/1/30' THEN 'Холл 1эт' WHEN '33/1/33' THEN 'Ванная 2эт' WHEN '33/1/36' THEN 'Гостевая' WHEN '32/7/15' THEN 'Датчик движения 1' ELSE replace(replace(o.name, 'zb_sensor_', ''), '_battery', '') END AS \"Устройство\",\n  CASE WHEN last_event.ts >= now() - interval '24 hours'\n         AND last_event.ts <= now() AND jsonb_typeof(cs.value) = 'number'\n       THEN round((cs.value #>> '{}')::numeric, 0) END AS \"Заряд\",\n  CASE WHEN (last_event.ts IS NULL OR last_event.ts < now() - interval '24 hours' OR last_event.ts > now())\n         AND jsonb_typeof(cs.value) = 'number'\n       THEN round((cs.value #>> '{}')::numeric, 0) END AS \"Последний заряд без свежих данных\",\n  CASE WHEN last_event.ts >= now() - interval '24 hours' AND last_event.ts <= now()\n       THEN 'Свежие данные' ELSE 'Нет свежих данных' END AS \"Свежесть KNX\",\n  cs.ts AS \"Снимок обновлён\",\n  round(extract(epoch FROM (now() - last_event.ts)) / 3600, 1) AS \"Часов без события KNX\",\n  to_char(last_event.ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') AS \"Последнее событие KNX\"\nFROM objects o\nLEFT JOIN current_state cs ON cs.house_id = o.house_id AND replace(cs.ga, '-', '/') = o.ga\nLEFT JOIN LATERAL (\n  SELECT e.ts FROM events e\n  WHERE e.house_id = o.house_id AND e.ga = o.ga\n    AND e.type IN ('knx.groupwrite', 'knx.groupresponse')\n    AND jsonb_typeof(e.value) = 'number'\n  ORDER BY e.ts DESC LIMIT 1\n) last_event ON true\nWHERE o.house_id = 'house'\n  AND o.tags LIKE '%battery%'\nORDER BY \"Заряд\" ASC NULLS LAST, \"Устройство\""
         }
       ],
-      "description": "🟢 ≥50% · 🟡 20–49% · 🔴 <20%. Время — последнее числовое событие KNX от Logic Machine; «Часов без события KNX» показывает давность значения; снимок может обновляться опросом. Пустой заряд — нет данных, 0% — измеренный ноль. Событие не подтверждает связь с самим Zigbee-датчиком. Время указано по Москве.",
+      "description": "🟢 ≥50% · 🟡 20–49% · 🔴 <20%. Заряд окрашен только при числовом событии KNX за последние 24 часа; более старый заряд показан отдельно. Время — последнее числовое событие KNX от Logic Machine; «Часов без события KNX» показывает давность значения; снимок может обновляться опросом. Пустой заряд — нет данных, 0% — измеренный ноль. Событие не подтверждает связь с самим Zigbee-датчиком. Время указано по Москве.",
       "fieldConfig": {
         "defaults": {
           "noValue": "Нет данных"
@@ -142,6 +142,10 @@
               {
                 "id": "decimals",
                 "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 100
               },
               {
                 "id": "thresholds",
@@ -179,6 +183,87 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Свежесть KNX"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Данные"
+              },
+              {
+                "id": "custom.width",
+                "value": 180
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Нет свежих данных": {
+                        "text": "Нет свежих данных",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Последний заряд без свежих данных"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Было"
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "noValue",
+                "value": "—"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Последнее событие KNX"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Последнее показание"
+              },
+              {
+                "id": "custom.width",
+                "value": 190
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "Снимок обновлён"
             },
             "properties": [
@@ -199,7 +284,8 @@
           "id": "organize",
           "options": {
             "excludeByName": {
-              "Часов без события KNX": true
+              "Часов без события KNX": true,
+              "Снимок обновлён": true
             }
           }
         }
