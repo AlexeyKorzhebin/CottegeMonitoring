@@ -91,23 +91,6 @@
   ],
   "panels": [
     {
-      "id": 1,
-      "type": "text",
-      "title": "",
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "targets": [],
-      "options": {
-        "mode": "markdown",
-        "content": "**Cottage:** [Overview](/grafana/d/cottage-overview/) · [Electricity](/grafana/d/cottage-energy/) · [Climate](/grafana/d/cottage-climate/) · [Lights](/grafana/d/cottage-lights/) · [Batteries](/grafana/d/cottage-batteries/) · [LM Load](/grafana/d/cottage-lm-load/) · [AI-SRV](/grafana/d/cottage-ai-srv/)"
-      },
-      "transparent": true
-    },
-    {
       "id": 2,
       "type": "row",
       "title": "Сейчас (loadavg LM)",
@@ -115,7 +98,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "collapsed": false
     },
@@ -131,7 +114,7 @@
         "h": 3,
         "w": 8,
         "x": 0,
-        "y": 3
+        "y": 1
       },
       "targets": [
         {
@@ -193,7 +176,7 @@
         "graphMode": "none",
         "textMode": "value"
       },
-      "description": "Последнее измерение за 15 минут."
+      "description": "Последнее измерение за 15 минут, независимо от выбранного периода. Loadavg — среднее число задач, не процент загрузки CPU."
     },
     {
       "id": 4,
@@ -207,7 +190,7 @@
         "h": 3,
         "w": 8,
         "x": 8,
-        "y": 3
+        "y": 1
       },
       "targets": [
         {
@@ -269,7 +252,7 @@
         "graphMode": "none",
         "textMode": "value"
       },
-      "description": "Последнее измерение за 15 минут."
+      "description": "Последнее измерение за 15 минут, независимо от выбранного периода. Loadavg — среднее число задач, не процент загрузки CPU."
     },
     {
       "id": 5,
@@ -283,7 +266,7 @@
         "h": 3,
         "w": 8,
         "x": 16,
-        "y": 3
+        "y": 1
       },
       "targets": [
         {
@@ -345,7 +328,7 @@
         "graphMode": "none",
         "textMode": "value"
       },
-      "description": "Последнее измерение за 15 минут. Предупреждение в Telegram при load15 > 2,0 в течение 10 минут."
+      "description": "Последнее измерение за 15 минут, независимо от выбранного периода. Loadavg — среднее число задач, не процент загрузки CPU. Предупреждение в Telegram при load15 > 2,0 в течение 10 минут."
     },
     {
       "id": 8,
@@ -359,14 +342,14 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 4
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '34/1/6') AS \"load1\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '34/1/7') AS \"load5\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '34/1/8') AS \"load15\"\nFROM events e\nWHERE e.house_id = 'house'\n  AND e.ga IN ('34/1/6','34/1/7','34/1/8')\n  AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+          "rawSql": "SELECT\n  $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '34/1/6') AS \"load1\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '34/1/7') AS \"load5\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '34/1/8') AS \"load15\"\nFROM events e\nWHERE e.house_id = 'house'\n  AND e.ga IN ('34/1/6','34/1/7','34/1/8')\n  AND jsonb_typeof(e.value) = 'number'\n  AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -419,7 +402,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 12
       },
       "collapsed": false
     },
@@ -435,17 +418,17 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 13
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT (now() AT TIME ZONE 'Europe/Moscow')::date AS today\n), measurements AS (\n  SELECT (e.ts AT TIME ZONE 'Europe/Moscow')::date AS day, e.ga, (e.value #>> '{}')::double precision AS v\n  FROM events e CROSS JOIN bounds b\n  WHERE e.house_id = 'house' AND e.ga IN ('34/1/6','34/1/7','34/1/8')\n    AND e.ts >= (b.today - 13)::timestamp AT TIME ZONE 'Europe/Moscow'\n    AND e.ts <= now()\n), stats AS (\n  SELECT day, ga, count(v) AS n, round(avg(v)::numeric, 3) AS avg,\n         round(percentile_cont(0.5) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p50,\n         round(percentile_cont(0.95) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p95,\n         round(max(v)::numeric, 3) AS max\n  FROM measurements GROUP BY day, ga\n)\nSELECT to_char(b.today - days.ago, 'DD.MM.YYYY') AS \"Дата\", metric.name AS \"Метрика\",\n       coalesce(s.n, 0) AS \"Замеров\", s.avg AS \"Средняя\", s.p50, s.p95, s.max AS \"Максимум\",\n       CASE WHEN s.n IS NULL THEN 'Нет данных' WHEN days.ago = 0 THEN 'Неполные сутки' END AS \"Примечание\"\nFROM bounds b CROSS JOIN generate_series(0, 13) AS days(ago)\nCROSS JOIN (VALUES ('34/1/6','load1',1),('34/1/7','load5',2),('34/1/8','load15',3)) metric(ga,name,pos)\nLEFT JOIN stats s ON s.day = b.today - days.ago AND s.ga = metric.ga\nORDER BY days.ago, metric.pos"
+          "rawSql": "WITH bounds AS NOT MATERIALIZED (\n  SELECT (now() AT TIME ZONE 'Europe/Moscow')::date AS today\n), measurements AS (\n  SELECT (e.ts AT TIME ZONE 'Europe/Moscow')::date AS day, e.ga, (e.value #>> '{}')::double precision AS v\n  FROM events e CROSS JOIN bounds b\n  WHERE e.house_id = 'house' AND e.ga IN ('34/1/6','34/1/7','34/1/8')\n    AND jsonb_typeof(e.value) = 'number'\n    AND e.ts >= (b.today - 13)::timestamp AT TIME ZONE 'Europe/Moscow'\n    AND e.ts <= now()\n), stats AS (\n  SELECT day, ga, count(v) AS n, round(avg(v)::numeric, 3) AS avg,\n         round(percentile_cont(0.5) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p50,\n         round(percentile_cont(0.95) WITHIN GROUP (ORDER BY v)::numeric, 3) AS p95,\n         round(max(v)::numeric, 3) AS max\n  FROM measurements GROUP BY day, ga\n)\nSELECT to_char(b.today - days.ago, 'DD.MM.YYYY') AS \"Дата\", metric.name AS \"Метрика\",\n       coalesce(s.n, 0) AS \"Замеров\", s.avg AS \"Средняя\", s.p50, s.p95, s.max AS \"Максимум\",\n       CASE WHEN s.n IS NULL THEN 'Нет данных' WHEN days.ago = 0 THEN 'Неполные сутки' END AS \"Примечание\"\nFROM bounds b CROSS JOIN generate_series(0, 13) AS days(ago)\nCROSS JOIN (VALUES ('34/1/6','load1',1),('34/1/7','load5',2),('34/1/8','load15',3)) metric(ga,name,pos)\nLEFT JOIN stats s ON s.day = b.today - days.ago AND s.ga = metric.ga\nORDER BY days.ago, metric.pos"
         }
       ],
-      "description": "14 календарных дат по Москве, включая сегодня. Средняя, медиана, 95-й процентиль и максимум по полученным измерениям.",
+      "description": "14 календарных дат по Москве, включая сегодня, независимо от выбранного периода. Средняя, медиана, 95-й процентиль и максимум по полученным измерениям; это loadavg, не проценты. Отсутствие замеров показано отдельно, полнота прошлых суток не гарантируется.",
       "fieldConfig": {
         "defaults": {
           "noValue": "—"
@@ -646,8 +629,108 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Дата"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Метрика"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Замеров"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Средняя"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p50"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 75
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 75
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Максимум"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Примечание"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
           }
         ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
       }
     }
   ]

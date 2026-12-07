@@ -298,3 +298,25 @@ def test_host_history_locf_postgres_fixture():
     assert result.stdout.strip().splitlines() == [
         "00:00|77", "02:00|77", "03:00|null", "04:00|80", "05:00|80", "06:00|80",
     ]
+
+
+def test_plug_calendar_retains_missing_days_and_russian_labels():
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL for PostgreSQL calendar fixture")
+    mod = _load_generate_dashboards()
+    query = mod._ai_plug_daily_sql().replace(
+        "$__timeFrom()", "timestamptz '2026-12-01 00:00+03'"
+    ).replace("$__timeTo()", "timestamptz '2026-12-03 23:59+03'").replace(
+        "$__timeFilter(e.ts)", "e.ts BETWEEN timestamptz '2026-12-01 00:00+03' AND timestamptz '2026-12-03 23:59+03'"
+    )
+    sql = """WITH events(house_id,device_id,ga,type,ts,value,raw_json) AS (VALUES
+      ('house','lm-main','35/1/23','knx.groupwrite',timestamptz '2026-12-01 10:00+03','10'::jsonb, '{}'::jsonb),
+      ('house','zigbee2mqtt-archive','35/1/23','zigbee.report',timestamptz '2026-12-01 11:00+03','11'::jsonb, '{"archive_source":"iot-gw-zigbee2mqtt-log"}'::jsonb)
+    ), result AS (""" + query + """)
+    SELECT "День", "Учтено, кВт·ч", "Покрытие, ч" FROM result;"""
+    result = subprocess.run([*shlex.split(command), "-XqAt", "-v", "ON_ERROR_STOP=1"],
+                            input=sql, text=True, capture_output=True, check=True)
+    rows = result.stdout.strip().splitlines()
+    assert rows[0].startswith("01.12.2026|1|1.")
+    assert rows[1:] == ["02.12.2026||", "03.12.2026||"]

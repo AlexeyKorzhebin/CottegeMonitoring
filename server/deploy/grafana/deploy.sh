@@ -22,6 +22,7 @@ ssh elion 'mkdir -p /tmp/cottage-grafana-dashboards'
 scp "$ROOT"/dashboards/cottage_*.json \
   "$ROOT/../../alembic/sql/energy_monthly_uncached.sql" \
   "$ROOT/provisioning/dashboards/cottage_dashboards.yaml" \
+  "$ROOT/date-formats.conf" \
   "$ROOT"/icons/light-on-128.png \
   "$ROOT"/icons/light-off-128.png \
   "$ROOT"/icons/light-on.svg \
@@ -144,6 +145,12 @@ sudo install -m 644 \
   /tmp/cottage-grafana-dashboards/light-on.svg \
   /tmp/cottage-grafana-dashboards/light-off.svg \
   /usr/share/grafana/public/img/cottage/
+
+echo "== Russian date formats =="
+sudo mkdir -p /etc/systemd/system/grafana-server.service.d
+sudo install -m 644 /tmp/cottage-grafana-dashboards/date-formats.conf \
+  /etc/systemd/system/grafana-server.service.d/cottage-date-formats.conf
+sudo systemctl daemon-reload
 
 echo "== reload grafana =="
 sudo systemctl restart grafana-server

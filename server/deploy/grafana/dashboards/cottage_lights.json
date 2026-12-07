@@ -90,23 +90,6 @@
   ],
   "panels": [
     {
-      "id": 1,
-      "type": "text",
-      "title": "",
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "targets": [],
-      "options": {
-        "mode": "markdown",
-        "content": "**Cottage:** [Overview](/grafana/d/cottage-overview/) · [Electricity](/grafana/d/cottage-energy/) · [Climate](/grafana/d/cottage-climate/) · [Lights](/grafana/d/cottage-lights/) · [Batteries](/grafana/d/cottage-batteries/) · [LM Load](/grafana/d/cottage-lm-load/) · [AI-SRV](/grafana/d/cottage-ai-srv/)"
-      },
-      "transparent": true
-    },
-    {
       "id": 2,
       "type": "row",
       "title": "Сейчас",
@@ -114,7 +97,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "collapsed": false
     },
@@ -130,14 +113,14 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 3
+        "y": 1
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/6' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Гостиная\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/7' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Кухня\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/4' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Спальня\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/3' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Холл\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/2' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Тамбур\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/9' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Серверная\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/8' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Ванная\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/18' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Торшер\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/19' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Подсветка кухня\"\nFROM current_state cs\nWHERE cs.house_id = 'house'\n  AND replace(cs.ga, '-', '/') IN ('1/2/6', '1/2/7', '1/2/4', '1/2/3', '1/2/2', '1/2/9', '1/2/8', '1/2/18', '1/2/19')"
+          "rawSql": "SELECT\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/6' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Гостиная\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/6'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Гостиная' ELSE 'Гостиная · нет данных' END AS \"Гостиная caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/7' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Кухня\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/7'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Кухня' ELSE 'Кухня · нет данных' END AS \"Кухня caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/4' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Спальня\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/4'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Спальня' ELSE 'Спальня · нет данных' END AS \"Спальня caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/3' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Холл\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/3'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Холл' ELSE 'Холл · нет данных' END AS \"Холл caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/2' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Тамбур\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/2'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Тамбур' ELSE 'Тамбур · нет данных' END AS \"Тамбур caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/9' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Серверная\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/9'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Серверная' ELSE 'Серверная · нет данных' END AS \"Серверная caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/8' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Ванная\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/8'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Ванная' ELSE 'Ванная · нет данных' END AS \"Ванная caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/18' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Торшер\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/18'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Торшер' ELSE 'Торшер · нет данных' END AS \"Торшер caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/19' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Подсветка кухня\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/19'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Подсветка кухня' ELSE 'Подсветка кухня · нет данных' END AS \"Подсветка кухня caption\"\n\nFROM current_state cs\nWHERE cs.house_id = 'house'\n  AND replace(cs.ga, '-', '/') IN ('1/2/6', '1/2/7', '1/2/4', '1/2/3', '1/2/2', '1/2/9', '1/2/8', '1/2/18', '1/2/19')"
         }
       ],
       "options": {
@@ -162,8 +145,8 @@
               "placement": {
                 "left": 8,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -197,9 +180,9 @@
               },
               "placement": {
                 "left": 8,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -218,8 +201,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Гостиная"
+                  "mode": "field",
+                  "field": "Гостиная caption"
                 },
                 "size": 11
               }
@@ -232,10 +215,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 112,
+                "left": 88,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -268,10 +251,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 112,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "left": 88,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -290,8 +273,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Кухня"
+                  "mode": "field",
+                  "field": "Кухня caption"
                 },
                 "size": 11
               }
@@ -304,10 +287,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 216,
+                "left": 168,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -340,10 +323,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 216,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "left": 168,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -362,8 +345,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Спальня"
+                  "mode": "field",
+                  "field": "Спальня caption"
                 },
                 "size": 11
               }
@@ -376,10 +359,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 320,
+                "left": 248,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -412,10 +395,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 320,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "left": 248,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -434,8 +417,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Холл"
+                  "mode": "field",
+                  "field": "Холл caption"
                 },
                 "size": 11
               }
@@ -448,10 +431,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 424,
+                "left": 328,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -484,10 +467,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 424,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "left": 328,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -506,8 +489,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Тамбур"
+                  "mode": "field",
+                  "field": "Тамбур caption"
                 },
                 "size": 11
               }
@@ -521,9 +504,9 @@
               },
               "placement": {
                 "left": 8,
-                "top": 128,
-                "width": 88,
-                "height": 88,
+                "top": 110,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -557,9 +540,9 @@
               },
               "placement": {
                 "left": 8,
-                "top": 216,
-                "width": 88,
-                "height": 22,
+                "top": 174,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -578,8 +561,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Серверная"
+                  "mode": "field",
+                  "field": "Серверная caption"
                 },
                 "size": 11
               }
@@ -592,10 +575,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 112,
-                "top": 128,
-                "width": 88,
-                "height": 88,
+                "left": 88,
+                "top": 110,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -628,10 +611,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 112,
-                "top": 216,
-                "width": 88,
-                "height": 22,
+                "left": 88,
+                "top": 174,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -650,8 +633,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Ванная"
+                  "mode": "field",
+                  "field": "Ванная caption"
                 },
                 "size": 11
               }
@@ -664,10 +647,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 216,
-                "top": 128,
-                "width": 88,
-                "height": 88,
+                "left": 168,
+                "top": 110,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -700,10 +683,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 216,
-                "top": 216,
-                "width": 88,
-                "height": 22,
+                "left": 168,
+                "top": 174,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -722,8 +705,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Торшер"
+                  "mode": "field",
+                  "field": "Торшер caption"
                 },
                 "size": 11
               }
@@ -736,10 +719,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 320,
-                "top": 128,
-                "width": 88,
-                "height": 88,
+                "left": 248,
+                "top": 110,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -772,10 +755,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 320,
-                "top": 216,
-                "width": 88,
-                "height": 22,
+                "left": 248,
+                "top": 174,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -794,8 +777,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Подсветка кухня"
+                  "mode": "field",
+                  "field": "Подсветка кухня caption"
                 },
                 "size": 11
               }
@@ -803,7 +786,7 @@
           ]
         }
       },
-      "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
+      "description": "Жёлтая лампа = горит, тёмная = выключен; без лампы и «нет данных» = состояние неизвестно. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
       "id": 4,
@@ -817,14 +800,14 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 3
+        "y": 1
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/12' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Настя\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/13' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Тим\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/14' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Кабинет\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/15' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Холл 2эт\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/11' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Гостевая\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/16' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Ванна 2эт\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/17' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Чердак\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/20' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Тайфайтер\"\nFROM current_state cs\nWHERE cs.house_id = 'house'\n  AND replace(cs.ga, '-', '/') IN ('1/2/12', '1/2/13', '1/2/14', '1/2/15', '1/2/11', '1/2/16', '1/2/17', '1/2/20')"
+          "rawSql": "SELECT\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/12' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Настя\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/12'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Настя' ELSE 'Настя · нет данных' END AS \"Настя caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/13' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Тим\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/13'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Тим' ELSE 'Тим · нет данных' END AS \"Тим caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/14' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Кабинет\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/14'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Кабинет' ELSE 'Кабинет · нет данных' END AS \"Кабинет caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/15' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Холл 2эт\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/15'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Холл 2эт' ELSE 'Холл 2эт · нет данных' END AS \"Холл 2эт caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/11' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Гостевая\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/11'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Гостевая' ELSE 'Гостевая · нет данных' END AS \"Гостевая caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/16' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Ванна 2эт\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/16'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Ванна 2эт' ELSE 'Ванна 2эт · нет данных' END AS \"Ванна 2эт caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/17' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Чердак\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/17'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Чердак' ELSE 'Чердак · нет данных' END AS \"Чердак caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/20' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Тайфайтер\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/20'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Тайфайтер' ELSE 'Тайфайтер · нет данных' END AS \"Тайфайтер caption\"\n\nFROM current_state cs\nWHERE cs.house_id = 'house'\n  AND replace(cs.ga, '-', '/') IN ('1/2/12', '1/2/13', '1/2/14', '1/2/15', '1/2/11', '1/2/16', '1/2/17', '1/2/20')"
         }
       ],
       "options": {
@@ -849,8 +832,8 @@
               "placement": {
                 "left": 8,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -884,9 +867,9 @@
               },
               "placement": {
                 "left": 8,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -905,8 +888,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Настя"
+                  "mode": "field",
+                  "field": "Настя caption"
                 },
                 "size": 11
               }
@@ -919,10 +902,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 112,
+                "left": 88,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -955,10 +938,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 112,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "left": 88,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -977,8 +960,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Тим"
+                  "mode": "field",
+                  "field": "Тим caption"
                 },
                 "size": 11
               }
@@ -991,10 +974,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 216,
+                "left": 168,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -1027,10 +1010,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 216,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "left": 168,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -1049,8 +1032,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Кабинет"
+                  "mode": "field",
+                  "field": "Кабинет caption"
                 },
                 "size": 11
               }
@@ -1063,10 +1046,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 320,
+                "left": 248,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -1099,10 +1082,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 320,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "left": 248,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -1121,8 +1104,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Холл 2эт"
+                  "mode": "field",
+                  "field": "Холл 2эт caption"
                 },
                 "size": 11
               }
@@ -1136,9 +1119,9 @@
               },
               "placement": {
                 "left": 8,
-                "top": 128,
-                "width": 88,
-                "height": 88,
+                "top": 110,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -1172,9 +1155,9 @@
               },
               "placement": {
                 "left": 8,
-                "top": 216,
-                "width": 88,
-                "height": 22,
+                "top": 174,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -1193,8 +1176,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Гостевая"
+                  "mode": "field",
+                  "field": "Гостевая caption"
                 },
                 "size": 11
               }
@@ -1207,10 +1190,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 112,
-                "top": 128,
-                "width": 88,
-                "height": 88,
+                "left": 88,
+                "top": 110,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -1243,10 +1226,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 112,
-                "top": 216,
-                "width": 88,
-                "height": 22,
+                "left": 88,
+                "top": 174,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -1265,8 +1248,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Ванна 2эт"
+                  "mode": "field",
+                  "field": "Ванна 2эт caption"
                 },
                 "size": 11
               }
@@ -1279,10 +1262,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 216,
-                "top": 128,
-                "width": 88,
-                "height": 88,
+                "left": 168,
+                "top": 110,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -1315,10 +1298,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 216,
-                "top": 216,
-                "width": 88,
-                "height": 22,
+                "left": 168,
+                "top": 174,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -1337,8 +1320,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Чердак"
+                  "mode": "field",
+                  "field": "Чердак caption"
                 },
                 "size": 11
               }
@@ -1351,10 +1334,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 320,
-                "top": 128,
-                "width": 88,
-                "height": 88,
+                "left": 248,
+                "top": 110,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -1387,10 +1370,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 320,
-                "top": 216,
-                "width": 88,
-                "height": 22,
+                "left": 248,
+                "top": 174,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -1409,8 +1392,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Тайфайтер"
+                  "mode": "field",
+                  "field": "Тайфайтер caption"
                 },
                 "size": 11
               }
@@ -1418,7 +1401,7 @@
           ]
         }
       },
-      "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
+      "description": "Жёлтая лампа = горит, тёмная = выключен; без лампы и «нет данных» = состояние неизвестно. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
       "id": 5,
@@ -1432,14 +1415,14 @@
         "h": 4,
         "w": 24,
         "x": 0,
-        "y": 10
+        "y": 8
       },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/1' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Крыльцо\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/5' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Терраса\",\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/10' THEN\n    CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png' ELSE 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Балкон\"\nFROM current_state cs\nWHERE cs.house_id = 'house'\n  AND replace(cs.ga, '-', '/') IN ('1/2/1', '1/2/5', '1/2/10')"
+          "rawSql": "SELECT\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/1' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Крыльцо\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/1'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Крыльцо' ELSE 'Крыльцо · нет данных' END AS \"Крыльцо caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/5' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Терраса\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/5'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Терраса' ELSE 'Терраса · нет данных' END AS \"Терраса caption\"\n,\n  MAX(CASE WHEN replace(cs.ga, '-', '/') = '1/2/10' THEN\n    CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-on-128.png'\n         WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 'https://elion.black-castle.ru/grafana/public/img/cottage/light-off-128.png' END\n  END) AS \"Балкон\",\n  CASE WHEN count(*) FILTER (WHERE replace(cs.ga, '-', '/') = '1/2/10'\n    AND lower(cs.value #>> '{}') IN ('true','t','1','false','f','0')) > 0\n    THEN 'Балкон' ELSE 'Балкон · нет данных' END AS \"Балкон caption\"\n\nFROM current_state cs\nWHERE cs.house_id = 'house'\n  AND replace(cs.ga, '-', '/') IN ('1/2/1', '1/2/5', '1/2/10')"
         }
       ],
       "options": {
@@ -1464,8 +1447,8 @@
               "placement": {
                 "left": 8,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -1499,9 +1482,9 @@
               },
               "placement": {
                 "left": 8,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -1520,8 +1503,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Крыльцо"
+                  "mode": "field",
+                  "field": "Крыльцо caption"
                 },
                 "size": 11
               }
@@ -1534,10 +1517,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 112,
+                "left": 88,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -1570,10 +1553,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 112,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "left": 88,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -1592,8 +1575,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Терраса"
+                  "mode": "field",
+                  "field": "Терраса caption"
                 },
                 "size": 11
               }
@@ -1606,10 +1589,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 216,
+                "left": 168,
                 "top": 8,
-                "width": 88,
-                "height": 88,
+                "width": 64,
+                "height": 64,
                 "rotation": 0
               },
               "background": {
@@ -1642,10 +1625,10 @@
                 "vertical": "top"
               },
               "placement": {
-                "left": 216,
-                "top": 96,
-                "width": 88,
-                "height": 22,
+                "left": 168,
+                "top": 72,
+                "width": 80,
+                "height": 28,
                 "rotation": 0
               },
               "background": {
@@ -1664,8 +1647,8 @@
                   "fixed": "#C8C8C8"
                 },
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "Балкон"
+                  "mode": "field",
+                  "field": "Балкон caption"
                 },
                 "size": 11
               }
@@ -1673,7 +1656,7 @@
           ]
         }
       },
-      "description": "Жёлтая лампа = горит, тёмная = выключен. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
+      "description": "Жёлтая лампа = горит, тёмная = выключен; без лампы и «нет данных» = состояние неизвестно. Источник: status 1/2/* (факт с выключателя), не control 1/1/*."
     },
     {
       "id": 6,
@@ -1683,7 +1666,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 12
       },
       "collapsed": false
     },
@@ -1699,7 +1682,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 13
       },
       "targets": [
         {
@@ -1775,7 +1758,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 24
+        "y": 22
       },
       "targets": [
         {
@@ -1851,7 +1834,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 24
+        "y": 22
       },
       "targets": [
         {
@@ -1923,7 +1906,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 33
+        "y": 31
       },
       "collapsed": false
     },
@@ -1939,7 +1922,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 34
+        "y": 32
       },
       "targets": [
         {

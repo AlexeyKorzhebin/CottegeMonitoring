@@ -134,7 +134,7 @@ def test_daily_and_monthly_charts_use_unique_calendar_rows_and_share_monthly_dat
     table = panels["Месяцы · расход и оценка"]
     assert table["targets"][0]["panelId"] == monthly["id"]
     summary = panels["Расход за месяц"]
-    for name in ("До порога", "Стоимость за месяц", "Ставка"):
+    for name in ("До порога", "Стоимость", "Ставка"):
         assert panels[name]["targets"][0]["panelId"] == summary["id"]
 
 
@@ -330,7 +330,7 @@ def test_summary_quality_is_visible_next_to_values():
     assert "'Тариф не задан'" in sql
     assert "'Ориентировочно · ' || status" in sql
     for title, field in [('Расход за месяц', 'consumption_quality'),
-                         ('Стоимость за месяц', 'cost_quality'),
+                         ('Стоимость', 'cost_quality'),
                          ('До порога', 'threshold_quality'), ('Ставка', 'rate_quality')]:
         panel = panels[title]
         assert field in panel['options']['reduceOptions']['fields']
@@ -373,7 +373,24 @@ def test_historical_tariff_warning_preserves_other_quality():
     assert "concat_ws('; ', CASE d.day_source" in daily
     assert "concat_ws('; ', status," in monthly
     assert "'Тариф не задан'" in daily and "'Тариф не задан'" in monthly
-    assert panels['Стоимость за месяц']['fieldConfig']['defaults']['noValue'] == 'Нет данных'
-    assert panels['Ставка']['fieldConfig']['defaults']['noValue'] == 'Тариф не задан'
+    assert panels['Стоимость']['fieldConfig']['defaults']['noValue'] == 'Нет данных'
+    assert panels['Ставка']['fieldConfig']['defaults']['noValue'] == 'Нет данных'
+    assert "WHEN tier IS NULL THEN 'Нет данных о расходе'" in panels['Расход за месяц']['targets'][0]['rawSql']
     table = panels['Месяцы · расход и оценка']
     assert 'Показания' in table['transformations'][0]['options']['include']['names']
+
+
+def test_overview_light_count_distinguishes_unknown_states():
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL to run the PostgreSQL fixture")
+    generator = load_generator()
+    query = generator._overview_light_count_sql()
+    fixtures = [
+        "SELECT 'house'::text AS house_id, '1-2-1'::text AS ga, 'true'::jsonb AS value WHERE false",
+        "SELECT 'house'::text AS house_id, ga, value FROM (VALUES ('1-2-1', 'true'::jsonb), ('1-2-2', 'false'::jsonb), ('1-2-99', 'true'::jsonb)) s(ga,value)",
+    ]
+    sql = "\n".join(f"WITH current_state AS ({fixture}) SELECT * FROM ({query}) q;" for fixture in fixtures)
+    result = subprocess.run([*shlex.split(command), "-qXAt", "-v", "ON_ERROR_STOP=1"],
+                            input=sql, text=True, capture_output=True, check=True)
+    assert result.stdout.splitlines() == ["0|20", "1|18"]

@@ -91,31 +91,365 @@
   ],
   "panels": [
     {
-      "id": 1,
-      "type": "text",
-      "title": "",
+      "id": 1003,
+      "type": "table",
+      "title": "Воздух сейчас — все датчики",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
       "gridPos": {
-        "h": 2,
-        "w": 24,
+        "h": 15,
+        "w": 12,
         "x": 0,
         "y": 0
       },
-      "targets": [],
-      "options": {
-        "mode": "markdown",
-        "content": "**Cottage:** [Overview](/grafana/d/cottage-overview/) · [Electricity](/grafana/d/cottage-energy/) · [Climate](/grafana/d/cottage-climate/) · [Lights](/grafana/d/cottage-lights/) · [Batteries](/grafana/d/cottage-batteries/) · [LM Load](/grafana/d/cottage-lm-load/) · [AI-SRV](/grafana/d/cottage-ai-srv/)"
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT v.room AS \"Комната\",\n  max(CASE WHEN v.kind = 'Воздух, °C' AND jsonb_typeof(cs.value) = 'number'\n      THEN (cs.value #>> '{}')::numeric END) AS \"Воздух, °C\",\n  max(CASE WHEN v.kind = 'Влажность, %' AND jsonb_typeof(cs.value) = 'number'\n      THEN (cs.value #>> '{}')::numeric END) AS \"Влажность, %\"\nFROM (VALUES ('Серверная', '33/1/1', 'Воздух, °C'),('Спальня 1эт', '33/1/4', 'Воздух, °C'),('Гостиная', '33/1/7', 'Воздух, °C'),('Ванная 1эт', '33/1/10', 'Воздух, °C'),('Кухня', '33/1/13', 'Воздух, °C'),('Кабинет', '33/1/16', 'Воздух, °C'),('Тим', '33/1/19', 'Воздух, °C'),('Настя', '33/1/22', 'Воздух, °C'),('Холл 2эт', '33/1/25', 'Воздух, °C'),('Холл 1эт', '33/1/28', 'Воздух, °C'),('Ванная 2эт', '33/1/31', 'Воздух, °C'),('Гостевая', '33/1/34', 'Воздух, °C'),('Серверная', '33/1/2', 'Влажность, %'),('Спальня 1эт', '33/1/5', 'Влажность, %'),('Гостиная', '33/1/8', 'Влажность, %'),('Ванная 1эт', '33/1/11', 'Влажность, %'),('Кухня', '33/1/14', 'Влажность, %'),('Кабинет', '33/1/17', 'Влажность, %'),('Тим', '33/1/20', 'Влажность, %'),('Настя', '33/1/23', 'Влажность, %'),('Холл 2эт', '33/1/26', 'Влажность, %'),('Холл 1эт', '33/1/29', 'Влажность, %'),('Ванная 2эт', '33/1/32', 'Влажность, %'),('Гостевая', '33/1/35', 'Влажность, %')) v(room, ga, kind)\nLEFT JOIN current_state cs ON cs.house_id = 'house' AND replace(cs.ga, '-', '/') = v.ga\nWHERE v.room IN (${climate_room:sqlstring}) GROUP BY v.room ORDER BY v.room"
+        }
+      ],
+      "description": "Последние значения всех комнат. Снимок сервера может обновляться опросом и не подтверждает связь с Zigbee. Пустое значение означает отсутствие показаний.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Нет данных",
+          "decimals": 1
+        }
       },
-      "transparent": true
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Зоны ТП: воздух, цель и пол",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 15,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH zones(zone, room, floor_ga, setpoint_ga, relay_ga, air_ga) AS (\n  VALUES ('Тамбур', 'Тамбур', '1/3/2', '1/6/2', '1/5/2', NULL),\n  ('Холл 1', 'Холл 1эт', '1/3/3', '1/6/3', '1/5/3', '33/1/28'),\n  ('Спальня', 'Спальня 1эт', '1/3/4', '1/6/4', '1/5/4', '33/1/4'),\n  ('Гостиная 1', 'Гостиная', '1/3/5', '1/6/5', '1/5/5', '33/1/7'),\n  ('Гостиная 2', 'Гостиная', '1/3/6', '1/6/6', '1/5/6', '33/1/7'),\n  ('Кухня', 'Кухня', '1/3/7', '1/6/7', '1/5/7', '33/1/13'),\n  ('Ванная 1', 'Ванная 1эт', '1/3/8', '1/6/8', '1/5/8', '33/1/10'),\n  ('Холл 2', 'Холл 2эт', '1/3/10', '1/6/10', '1/5/10', '33/1/25'),\n  ('Гостевая', 'Гостевая', '1/3/11', '1/6/11', '1/5/11', '33/1/34'),\n  ('Настя', 'Настя', '1/3/12', '1/6/12', '1/5/12', '33/1/22'),\n  ('Тим', 'Тим', '1/3/13', '1/6/13', '1/5/13', '33/1/19'),\n  ('Ванная 2', 'Ванная 2эт', '1/3/14', '1/6/14', '1/5/14', '33/1/31'),\n  ('Кабинет', 'Кабинет', '1/3/15', '1/6/15', '1/5/15', '33/1/16')\n)\nSELECT z.zone AS \"Зона\", round(air.value::numeric, 2) AS \"Воздух, °C\",\n       round(sp.value::numeric, 1) AS \"Цель воздуха, °C\",\n       round(fl.value::numeric, 2) AS \"Пол, °C\",\n       CASE WHEN lower(rel.value) IN ('true','t','1') THEN 'ВКЛ'\n            WHEN lower(rel.value) IN ('false','f','0') THEN 'выкл'\n            ELSE 'Нет данных' END AS \"Реле\"\nFROM zones z\nLEFT JOIN LATERAL (SELECT cs.value #>> '{}' AS value FROM current_state cs\n  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = z.air_ga) air ON true\nLEFT JOIN LATERAL (SELECT cs.value #>> '{}' AS value FROM current_state cs\n  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = z.floor_ga) fl ON true\nLEFT JOIN LATERAL (SELECT cs.value #>> '{}' AS value FROM current_state cs\n  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = z.setpoint_ga) sp ON true\nLEFT JOIN LATERAL (SELECT cs.value #>> '{}' AS value FROM current_state cs\n  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = z.relay_ga) rel ON true\nWHERE z.room IN (${climate_room:sqlstring})\nORDER BY z.zone"
+        }
+      ],
+      "description": "ВКЛ/выкл — подтверждённое состояние реле; отсутствие данных не означает выключение. Пол — температура В ПЛЁНКЕ ПОЛА (1/3/*), не воздух в комнате. Цель воздуха — уставка (1/6/*). Контроллер умеет резервное регулирование по полу; режим отдельной зоны не публикуется.",
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Зона"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "displayName",
+                "value": "Зона"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Воздух, °C"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 82
+              },
+              {
+                "id": "displayName",
+                "value": "Воздух °C"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Цель воздуха, °C"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 75
+              },
+              {
+                "id": "displayName",
+                "value": "Цель °C"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Пол, °C"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 75
+              },
+              {
+                "id": "displayName",
+                "value": "Пол °C"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Реле"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 65
+              },
+              {
+                "id": "displayName",
+                "value": "Реле"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 1002,
+      "type": "stat",
+      "title": "Реле зон сейчас",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT\n  now() AS time,\n  CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1\n       WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 0 ELSE -1 END AS value,\n  z.name AS metric\nFROM (VALUES ('1/5/2', 'Тамбур'), ('1/5/3', 'Холл 1'), ('1/5/4', 'Спальня'), ('1/5/5', 'Гостиная 1'), ('1/5/6', 'Гостиная 2'), ('1/5/7', 'Кухня'), ('1/5/8', 'Ванная 1'), ('1/5/10', 'Холл 2'), ('1/5/11', 'Гостевая'), ('1/5/12', 'Настя'), ('1/5/13', 'Тим'), ('1/5/14', 'Ванная 2'), ('1/5/15', 'Кабинет')) z(ga, name)\nLEFT JOIN current_state cs ON cs.house_id = 'house' AND replace(cs.ga, '-', '/') = z.ga\nWHERE true\n  AND z.ga IN (SELECT ga FROM (VALUES ('1/5/2', 'Тамбур'), ('1/5/3', 'Холл 1эт'), ('1/5/4', 'Спальня 1эт'), ('1/5/5', 'Гостиная'), ('1/5/6', 'Гостиная'), ('1/5/7', 'Кухня'), ('1/5/8', 'Ванная 1эт'), ('1/5/10', 'Холл 2эт'), ('1/5/11', 'Гостевая'), ('1/5/12', 'Настя'), ('1/5/13', 'Тим'), ('1/5/14', 'Ванная 2эт'), ('1/5/15', 'Кабинет')) rooms(ga, room) WHERE room IN (${climate_room:sqlstring}))\nORDER BY time, metric"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#3A3A3A",
+                "value": null
+              },
+              {
+                "color": "#3A3A3A",
+                "value": 0
+              },
+              {
+                "color": "#E85D04",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Нет данных",
+                  "color": "red",
+                  "index": 2
+                },
+                "0": {
+                  "text": "○",
+                  "index": 0
+                },
+                "1": {
+                  "text": "греет",
+                  "index": 1
+                }
+              }
+            }
+          ]
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value_and_name",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 18
+        }
+      },
+      "description": "Оранжевая плитка = реле зоны греет. Статусы 1/5/*."
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Погода сейчас",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT\n  CASE o.ga\n    WHEN '32/5/1' THEN 'Температура, °C'\n    WHEN '32/5/2' THEN 'Ощущается, °C'\n    WHEN '32/5/3' THEN 'Влажность, %'\n    WHEN '32/5/4' THEN 'Давление, мм рт. ст.'\n    WHEN '32/5/5' THEN 'Направление ветра'\n    WHEN '32/5/6' THEN 'Ветер м/с'\n    WHEN '32/5/7' THEN 'Порывы м/с'\n    WHEN '32/5/8' THEN 'Описание'\n    ELSE o.name\n  END AS \"Показатель\",\n  cs.value #>> '{}' AS \"Значение\",\n  cs.ts AS \"Обновлено\"\nFROM objects o\nLEFT JOIN current_state cs ON cs.house_id = o.house_id AND replace(cs.ga, '-', '/') = o.ga\nWHERE o.house_id = 'house'\n  AND o.ga IN ('32/5/1','32/5/2','32/5/3','32/5/4','32/5/5','32/5/6','32/5/7','32/5/8')\nORDER BY o.ga"
+        }
+      ],
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Обновлено": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Управление и диагностика контроллера",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT o.name AS \"Показатель\", cs.value #>> '{}' AS \"Значение\", cs.ts AS \"Обновлено\"\nFROM objects o LEFT JOIN current_state cs\nON cs.house_id = o.house_id AND replace(cs.ga, '-', '/') = o.ga\nWHERE o.house_id = 'house' AND o.ga IN ('1/7/1','34/1/1','34/1/2','34/1/3','34/1/4','34/1/5')\nORDER BY o.ga"
+        }
+      ],
+      "description": "Режимы Zigbee/fallback публикуются суммарно, без привязки к зоне; по свежести снимка датчика режим не вычисляем.",
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Обновлено": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Места измерения без управляемого реле",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 0,
+        "y": 30
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT v.room AS \"Место\", cs.value #>> '{}' AS \"Пол, °C\", cs.ts AS \"Обновлено\"\nFROM (VALUES ('Серверная', '1/3/9'), ('Бытовка', '1/3/16')) v(room, ga)\nLEFT JOIN current_state cs ON cs.house_id = 'house' AND replace(cs.ga, '-', '/') = v.ga\nWHERE v.room IN (${climate_room:sqlstring}) ORDER BY v.room"
+        }
+      ],
+      "description": "Отдельные измерения пола: в карте контроллера нет управляемых зон для этих адресов.",
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Обновлено": true
+            }
+          }
+        }
+      ]
     },
     {
       "id": 2,
       "type": "row",
-      "title": "Температура воздуха в помещениях (33/1/*)",
+      "title": "История температуры воздуха",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 34
       },
       "collapsed": false
     },
@@ -131,7 +465,7 @@
         "h": 11,
         "w": 16,
         "x": 0,
-        "y": 3
+        "y": 35
       },
       "targets": [
         {
@@ -183,7 +517,7 @@
         "h": 11,
         "w": 8,
         "x": 16,
-        "y": 3
+        "y": 35
       },
       "targets": [
         {
@@ -225,12 +559,12 @@
     {
       "id": 4,
       "type": "row",
-      "title": "Влажность в помещениях (33/1/*)",
+      "title": "История влажности воздуха",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 46
       },
       "collapsed": false
     },
@@ -246,7 +580,7 @@
         "h": 11,
         "w": 16,
         "x": 0,
-        "y": 15
+        "y": 47
       },
       "targets": [
         {
@@ -287,29 +621,6 @@
       "description": "Все Zigbee humidity 33/1/* + улица 32/5/3. Архив LM — средние за интервалы, отдельно от событий."
     },
     {
-      "id": 6,
-      "type": "table",
-      "title": "Погода сейчас",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 8,
-        "x": 16,
-        "y": 15
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT\n  CASE o.ga\n    WHEN '32/5/1' THEN 'Температура'\n    WHEN '32/5/2' THEN 'Ощущается'\n    WHEN '32/5/3' THEN 'Влажность'\n    WHEN '32/5/4' THEN 'Давление'\n    WHEN '32/5/6' THEN 'Ветер м/с'\n    WHEN '32/5/7' THEN 'Порывы м/с'\n    WHEN '32/5/8' THEN 'Описание'\n    ELSE o.name\n  END AS metric,\n  cs.value #>> '{}' AS value,\n  cs.ts AS updated\nFROM objects o\nJOIN current_state cs ON cs.house_id = o.house_id AND replace(cs.ga, '-', '/') = o.ga\nWHERE o.house_id = 'house'\n  AND o.ga IN ('32/5/1','32/5/2','32/5/3','32/5/4','32/5/6','32/5/7','32/5/8')\nORDER BY o.ga"
-        }
-      ]
-    },
-    {
       "id": 7,
       "type": "row",
       "title": "Тёплые полы: воздух, цель воздуха и температура пола",
@@ -317,38 +628,14 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 26
+        "y": 58
       },
       "collapsed": false
     },
     {
-      "id": 8,
-      "type": "table",
-      "title": "Зоны ТП: воздух, цель и пол",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 10,
-        "w": 14,
-        "x": 0,
-        "y": 27
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "WITH zones(zone, room, floor_ga, setpoint_ga, relay_ga, air_ga) AS (\n  VALUES ('Тамбур', 'Тамбур', '1/3/2', '1/6/2', '1/5/2', NULL),\n  ('Холл 1', 'Холл 1эт', '1/3/3', '1/6/3', '1/5/3', '33/1/28'),\n  ('Спальня', 'Спальня 1эт', '1/3/4', '1/6/4', '1/5/4', '33/1/4'),\n  ('Гостиная 1', 'Гостиная', '1/3/5', '1/6/5', '1/5/5', '33/1/7'),\n  ('Гостиная 2', 'Гостиная', '1/3/6', '1/6/6', '1/5/6', '33/1/7'),\n  ('Кухня', 'Кухня', '1/3/7', '1/6/7', '1/5/7', '33/1/13'),\n  ('Ванная 1', 'Ванная 1эт', '1/3/8', '1/6/8', '1/5/8', '33/1/10'),\n  ('Холл 2', 'Холл 2эт', '1/3/10', '1/6/10', '1/5/10', '33/1/25'),\n  ('Гостевая', 'Гостевая', '1/3/11', '1/6/11', '1/5/11', '33/1/34'),\n  ('Настя', 'Настя', '1/3/12', '1/6/12', '1/5/12', '33/1/22'),\n  ('Тим', 'Тим', '1/3/13', '1/6/13', '1/5/13', '33/1/19'),\n  ('Ванная 2', 'Ванная 2эт', '1/3/14', '1/6/14', '1/5/14', '33/1/31'),\n  ('Кабинет', 'Кабинет', '1/3/15', '1/6/15', '1/5/15', '33/1/16')\n)\nSELECT z.zone AS \"Зона\", round(air.value::numeric, 2) AS \"Воздух, °C\",\n       round(sp.value::numeric, 1) AS \"Цель воздуха, °C\",\n       round(fl.value::numeric, 2) AS \"Пол, °C\",\n       CASE WHEN lower(rel.value) IN ('true','t','1') THEN 'ВКЛ'\n            WHEN lower(rel.value) IN ('false','f','0') THEN 'выкл'\n            ELSE 'Нет данных' END AS \"Реле\"\nFROM zones z\nLEFT JOIN LATERAL (SELECT cs.value #>> '{}' AS value FROM current_state cs\n  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = z.air_ga) air ON true\nLEFT JOIN LATERAL (SELECT cs.value #>> '{}' AS value FROM current_state cs\n  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = z.floor_ga) fl ON true\nLEFT JOIN LATERAL (SELECT cs.value #>> '{}' AS value FROM current_state cs\n  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = z.setpoint_ga) sp ON true\nLEFT JOIN LATERAL (SELECT cs.value #>> '{}' AS value FROM current_state cs\n  WHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = z.relay_ga) rel ON true\nWHERE z.room IN (${climate_room:sqlstring})\nORDER BY z.zone"
-        }
-      ],
-      "description": "ВКЛ/выкл — подтверждённое состояние реле; отсутствие данных не означает выключение. Пол — температура В ПЛЁНКЕ ПОЛА (1/3/*), не воздух в комнате. Цель воздуха — уставка (1/6/*). Контроллер умеет резервное регулирование по полу; режим отдельной зоны не публикуется."
-    },
-    {
       "id": 9,
       "type": "timeseries",
-      "title": "Температура В ПОЛУ (1/3/*)",
+      "title": "Температура пола — история",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
@@ -357,7 +644,7 @@
         "h": 10,
         "w": 10,
         "x": 14,
-        "y": 27
+        "y": 59
       },
       "targets": [
         {
@@ -414,86 +701,6 @@
       "description": "Все зоны ТП из manage_warm_floor (1/3/*), не только комнаты с картой. В т.ч. тамбур, холлы, ванные, кабинет, гостевая. Архив LM — средние за интервалы, отдельно от событий."
     },
     {
-      "id": 1002,
-      "type": "stat",
-      "title": "Реле зон сейчас",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 5,
-        "w": 24,
-        "x": 0,
-        "y": 37
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "SELECT\n  now() AS time,\n  CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 1 ELSE 0 END AS value,\n  replace(replace(o.name, 'ТП - ', ''), ' :status', '') AS metric\nFROM objects o\nJOIN current_state cs ON cs.house_id = o.house_id AND replace(cs.ga, '-', '/') = o.ga\nWHERE o.house_id = 'house'\n  AND o.tags LIKE '%heat%'\n  AND o.tags LIKE '%status%'\n  AND o.tags NOT LIKE '%control%'\n  AND o.ga IN (SELECT ga FROM (VALUES ('1/5/2', 'Тамбур'), ('1/5/3', 'Холл 1эт'), ('1/5/4', 'Спальня 1эт'), ('1/5/5', 'Гостиная'), ('1/5/6', 'Гостиная'), ('1/5/7', 'Кухня'), ('1/5/8', 'Ванная 1эт'), ('1/5/10', 'Холл 2эт'), ('1/5/11', 'Гостевая'), ('1/5/12', 'Настя'), ('1/5/13', 'Тим'), ('1/5/14', 'Ванная 2эт'), ('1/5/15', 'Кабинет')) rooms(ga, room) WHERE room IN (${climate_room:sqlstring}))\nORDER BY time, metric"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#3A3A3A",
-                "value": null
-              },
-              {
-                "color": "#3A3A3A",
-                "value": 0
-              },
-              {
-                "color": "#E85D04",
-                "value": 1
-              }
-            ]
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "○",
-                  "index": 0
-                },
-                "1": {
-                  "text": "греет",
-                  "index": 1
-                }
-              }
-            }
-          ]
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "value_and_name",
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "wideLayout": true,
-        "showPercentChange": false
-      },
-      "description": "Оранжевая плитка = реле зоны греет. Статусы 1/5/*."
-    },
-    {
       "id": 10,
       "type": "row",
       "title": "Реле отопления (история)",
@@ -501,7 +708,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 42
+        "y": 69
       },
       "collapsed": false
     },
@@ -517,7 +724,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 43
+        "y": 70
       },
       "targets": [
         {
@@ -580,54 +787,6 @@
         "perPage": 20
       },
       "description": "Строб как у света: жёлтый = реле ВКЛ (греет), тёмный = выкл. Ширина полосы = сколько грело. Серый = нет достоверных показаний. Status 1/5/*."
-    },
-    {
-      "id": 12,
-      "type": "table",
-      "title": "Места измерения без управляемого реле",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 12,
-        "x": 0,
-        "y": 55
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT v.room AS \"Место\", cs.value #>> '{}' AS \"Пол, °C\", cs.ts AS \"Обновлено\"\nFROM (VALUES ('Серверная', '1/3/9'), ('Бытовка', '1/3/16')) v(room, ga)\nLEFT JOIN current_state cs ON cs.house_id = 'house' AND replace(cs.ga, '-', '/') = v.ga\nWHERE v.room IN (${climate_room:sqlstring}) ORDER BY v.room"
-        }
-      ],
-      "description": "Отдельные измерения пола: в карте контроллера нет управляемых зон для этих адресов."
-    },
-    {
-      "id": 13,
-      "type": "table",
-      "title": "Управление и диагностика контроллера",
-      "datasource": {
-        "type": "postgres",
-        "uid": "cottage-monitoring-pg"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 12,
-        "x": 12,
-        "y": 55
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT o.name AS \"Показатель\", cs.value #>> '{}' AS \"Значение\", cs.ts AS \"Обновлено\"\nFROM objects o LEFT JOIN current_state cs\nON cs.house_id = o.house_id AND replace(cs.ga, '-', '/') = o.ga\nWHERE o.house_id = 'house' AND o.ga IN ('1/7/1','34/1/1','34/1/2','34/1/3','34/1/4','34/1/5')\nORDER BY o.ga"
-        }
-      ],
-      "description": "Режимы Zigbee/fallback публикуются суммарно, без привязки к зоне; по свежести снимка датчика режим не вычисляем."
     }
   ],
   "templating": {

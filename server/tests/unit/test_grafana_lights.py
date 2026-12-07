@@ -16,7 +16,7 @@ def test_lights_keep_every_room_and_history_with_compact_canvases():
     panels = g.lights()["panels"]
     canvases = [p for p in panels if p["type"] == "canvas"]
     assert sum(len(p["options"]["root"]["elements"]) // 2 for p in canvases) == 20
-    assert max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in canvases) == 14
+    assert max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in canvases) == 12
     assert len([p for p in panels if p["type"] == "state-timeline"]) == 3
     duration = next(p for p in panels if p["title"] == "Время горения по комнатам")
     assert "ч " in duration["targets"][0]["rawSql"]
@@ -158,3 +158,39 @@ def test_snapshot_disagreement_marks_unknown_until_observation():
     assert [r["value"] for r in query("00:00:00", "03:00:00", history=True, recovered=True)] == [0, -1, 0, 0]
     assert query("01:00:00", "01:15:00", recovered=True)[0]["unknown_seconds"] == 900
     assert query("01:45:00", "02:00:00", recovered=True)[0]["seconds"] == 0
+
+
+def test_current_lights_never_decode_unknown_as_off():
+    import json
+    import os
+    import subprocess
+    import pytest
+    g = generator()
+    tiles = g.light_tiles('test', 0, 0, 12, 7, [('Room', '1/2/11')], cols=1)
+    caption = tiles['options']['root']['elements'][1]['config']['text']
+    assert caption == {'mode': 'field', 'field': 'Room caption'}
+    host = os.getenv('COTTAGE_GRAFANA_SQL_TEST_HOST')
+    if not host:
+        pytest.skip('set COTTAGE_GRAFANA_SQL_TEST_HOST for read-only PostgreSQL smoke')
+    for value, expected in [('true', g.LIGHT_ICON_ON), ('false', g.LIGHT_ICON_OFF), ('null', None), ('"bad"', None)]:
+        sql = "WITH current_state(house_id,ga,value) AS (VALUES ('house','1-2-11','" + value + "'::jsonb)) " + g._light_icon_sql([('Room', '1/2/11')])
+        result = subprocess.run(
+            ['ssh', host, 'sudo', '-nu', 'postgres', 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-d', 'cottage_monitoring'],
+            input='BEGIN READ ONLY; SELECT row_to_json(x) FROM (' + sql + ') x; ROLLBACK;',
+            text=True, capture_output=True, check=True)
+        row = json.loads(result.stdout)
+        assert row['Room'] == expected
+        assert row['Room caption'] == ('Room' if expected else 'Room · нет данных')
+
+
+def test_lights_preserve_original_deep_link_ids_after_navigation_removal():
+    panels = {p['id']: p for p in generator().lights()['panels']}
+    assert 1 not in panels
+    for panel_id, title in [(3, '1 этаж'), (4, '2 этаж'), (5, 'Улица')]:
+        assert panels[panel_id]['title'] == title
+        assert panels[panel_id]['type'] == 'canvas'
+    for panel_id, title in [(7, '1 этаж'), (8, '2 этаж'), (9, 'Улица')]:
+        assert panels[panel_id]['title'] == title
+        assert panels[panel_id]['type'] == 'state-timeline'
+    assert panels[11]['title'] == 'Время горения по комнатам'
+    assert len(panels) == 10

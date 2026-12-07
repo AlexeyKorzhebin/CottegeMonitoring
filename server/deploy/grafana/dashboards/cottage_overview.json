@@ -243,7 +243,11 @@
         "colorMode": "none",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "horizontal"
+        "orientation": "horizontal",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 18
+        }
       },
       "description": "Расход сегодня и вчера до текущего времени МСК между последними показаниями перед границами. «≈ слабые границы»: показания отстают более 10 минут (максимум два часа); сравнение приблизительно. Пропуск или коррекция указаны отдельно."
     },
@@ -314,7 +318,11 @@
         "colorMode": "none",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "horizontal"
+        "orientation": "horizontal",
+        "text": {
+          "titleSize": 12,
+          "valueSize": 18
+        }
       },
       "description": "Потребление за текущий месяц по МСК и оценка платы по тарифным диапазонам."
     },
@@ -509,7 +517,7 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT now() AS time, count(*) AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') LIKE '1/2/%'\n  AND lower(cs.value #>> '{}') IN ('true','t','1')"
+          "rawSql": "WITH known AS (\nSELECT lower(cs.value #>> '{}') AS state\nFROM (VALUES ('1/2/6'),('1/2/7'),('1/2/4'),('1/2/3'),('1/2/2'),('1/2/9'),('1/2/8'),('1/2/18'),('1/2/19'),('1/2/12'),('1/2/13'),('1/2/14'),('1/2/15'),('1/2/11'),('1/2/16'),('1/2/17'),('1/2/20'),('1/2/1'),('1/2/5'),('1/2/10')) l(ga)\nLEFT JOIN current_state cs ON cs.house_id = 'house' AND replace(cs.ga, '-', '/') = l.ga\n)\nSELECT count(*) FILTER (WHERE state IN ('true','t','1')) AS \"Включено\",\n       count(*) FILTER (WHERE state IS NULL OR state NOT IN ('true','t','1','false','f','0')) AS \"Неизвестно\"\nFROM known"
         }
       ],
       "fieldConfig": {
@@ -525,13 +533,14 @@
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
-          ]
+          ],
+          "fields": "/.*/"
         },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "auto"
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name"
       },
-      "description": "Сколько статусов света 1/2/* сейчас в положении ON."
+      "description": "Включённые и неизвестные состояния тех же 20 линий света, что в списке ниже. Ноль включённых при неизвестных состояниях не подтверждает, что весь свет выключен. Снимок не подтверждает текущую связь с датчиком."
     },
     {
       "id": 10,
@@ -752,7 +761,7 @@
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT\n  now() AS time,\n  CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 1 ELSE 0 END AS value,\n  replace(replace(o.name, 'ТП - ', ''), ' :status', '') AS metric\nFROM objects o\nJOIN current_state cs ON cs.house_id = o.house_id AND replace(cs.ga, '-', '/') = o.ga\nWHERE o.house_id = 'house'\n  AND o.tags LIKE '%heat%'\n  AND o.tags LIKE '%status%'\n  AND o.tags NOT LIKE '%control%'\nORDER BY time, metric"
+          "rawSql": "SELECT\n  now() AS time,\n  CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1\n       WHEN lower(cs.value #>> '{}') IN ('false','f','0') THEN 0 ELSE -1 END AS value,\n  z.name AS metric\nFROM (VALUES ('1/5/2', 'Тамбур'), ('1/5/3', 'Холл 1'), ('1/5/4', 'Спальня'), ('1/5/5', 'Гостиная 1'), ('1/5/6', 'Гостиная 2'), ('1/5/7', 'Кухня'), ('1/5/8', 'Ванная 1'), ('1/5/10', 'Холл 2'), ('1/5/11', 'Гостевая'), ('1/5/12', 'Настя'), ('1/5/13', 'Тим'), ('1/5/14', 'Ванная 2'), ('1/5/15', 'Кабинет')) z(ga, name)\nLEFT JOIN current_state cs ON cs.house_id = 'house' AND replace(cs.ga, '-', '/') = z.ga\nWHERE true\nORDER BY time, metric"
         }
       ],
       "fieldConfig": {
@@ -782,6 +791,11 @@
             {
               "type": "value",
               "options": {
+                "-1": {
+                  "text": "Нет данных",
+                  "color": "red",
+                  "index": 2
+                },
                 "0": {
                   "text": "○",
                   "index": 0
@@ -809,7 +823,11 @@
         "graphMode": "none",
         "justifyMode": "center",
         "wideLayout": true,
-        "showPercentChange": false
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 11,
+          "valueSize": 18
+        }
       },
       "description": "Оранжевая плитка = реле зоны греет. Статусы 1/5/*."
     }

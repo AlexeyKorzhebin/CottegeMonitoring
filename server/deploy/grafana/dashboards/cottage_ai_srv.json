@@ -14,7 +14,7 @@
   "graphTooltip": 1,
   "refresh": "30s",
   "time": {
-    "from": "now-24h",
+    "from": "now-29d/d",
     "to": "now"
   },
   "annotations": {
@@ -1324,7 +1324,7 @@
           "refId": "A",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/20') AS \"Мощность\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/21') AS \"Ток\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/22') AS \"Напряжение\"\nFROM events e\nWHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n  AND e.type IN ('knx.groupwrite', 'knx.groupresponse') AND e.ts <= now()\n  AND CASE WHEN jsonb_typeof(e.value) = 'number'\n           THEN (e.value #>> '{}')::numeric >= 0 ELSE false END AND e.ga IN ('35/1/20','35/1/21','35/1/22') AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
+          "rawSql": "SELECT $__timeGroupAlias(e.ts, $__interval),\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/20') AS \"Мощность\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/21') AS \"Ток\",\n  avg((e.value #>> '{}')::double precision) FILTER (WHERE e.ga = '35/1/22') AS \"Напряжение\"\nFROM events e\nWHERE e.house_id = 'house' AND e.ts <= now()\n  AND ((e.device_id = 'lm-main' AND e.type IN ('knx.groupwrite', 'knx.groupresponse'))\n    OR (e.device_id = 'zigbee2mqtt-archive' AND e.type = 'zigbee.report'\n        AND e.raw_json->>'archive_source' = 'iot-gw-zigbee2mqtt-log'))\n  AND CASE WHEN jsonb_typeof(e.value) = 'number'\n           THEN (e.value #>> '{}')::numeric >= 0 ELSE false END AND e.ga IN ('35/1/20','35/1/21','35/1/22') AND $__timeFilter(e.ts)\nGROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -1398,7 +1398,7 @@
     },
     {
       "id": 24,
-      "type": "timeseries",
+      "type": "volkovlabs-echarts-panel",
       "title": "Энергия розетки по дням",
       "datasource": {
         "type": "postgres",
@@ -1414,68 +1414,16 @@
         {
           "refId": "A",
           "rawQuery": true,
-          "format": "time_series",
-          "rawSql": "WITH samples AS (\n  SELECT e.ts, (e.value #>> '{}')::double precision AS val,\n    lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n    lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.device_id = 'lm-main'\n  AND e.type IN ('knx.groupwrite', 'knx.groupresponse') AND e.ts <= now()\n  AND CASE WHEN jsonb_typeof(e.value) = 'number'\n           THEN (e.value #>> '{}')::numeric >= 0 ELSE false END AND e.ga = '35/1/23'\n    AND $__timeFilter(e.ts)\n), deltas AS (\n  SELECT *, date_trunc('day', ts AT TIME ZONE 'Europe/Moscow') AS day\n  FROM samples\n)\nSELECT day AT TIME ZONE 'Europe/Moscow' AS time,\n  sum(val - prev_v) FILTER (WHERE val >= prev_v AND ts - prev_ts <= interval '2 hours'\n    AND date_trunc('day', prev_ts AT TIME ZONE 'Europe/Moscow') = day) AS \"Учтено, кВт·ч\",\n  sum(extract(epoch FROM ts - prev_ts)) FILTER (WHERE val >= prev_v\n    AND ts - prev_ts <= interval '2 hours'\n    AND date_trunc('day', prev_ts AT TIME ZONE 'Europe/Moscow') = day) / 3600.0 AS \"Покрытие, ч\"\nFROM deltas GROUP BY day ORDER BY day"
+          "format": "table",
+          "rawSql": "WITH samples AS (\n  SELECT e.ts, (e.value #>> '{}')::double precision AS val,\n    lag((e.value #>> '{}')::double precision) OVER (ORDER BY e.ts) AS prev_v,\n    lag(e.ts) OVER (ORDER BY e.ts) AS prev_ts\n  FROM events e\n  WHERE e.house_id = 'house' AND e.ts <= now()\n  AND ((e.device_id = 'lm-main' AND e.type IN ('knx.groupwrite', 'knx.groupresponse'))\n    OR (e.device_id = 'zigbee2mqtt-archive' AND e.type = 'zigbee.report'\n        AND e.raw_json->>'archive_source' = 'iot-gw-zigbee2mqtt-log'))\n  AND CASE WHEN jsonb_typeof(e.value) = 'number'\n           THEN (e.value #>> '{}')::numeric >= 0 ELSE false END AND e.ga = '35/1/23'\n    AND $__timeFilter(e.ts)\n), deltas AS (\n  SELECT *, date_trunc('day', ts AT TIME ZONE 'Europe/Moscow') AS day\n  FROM samples\n), daily AS (\nSELECT day::date AS day,\n  sum(val - prev_v) FILTER (WHERE val >= prev_v AND ts - prev_ts <= interval '2 hours'\n    AND date_trunc('day', prev_ts AT TIME ZONE 'Europe/Moscow') = day) AS \"Учтено, кВт·ч\",\n  sum(extract(epoch FROM ts - prev_ts)) FILTER (WHERE val >= prev_v\n    AND ts - prev_ts <= interval '2 hours'\n    AND date_trunc('day', prev_ts AT TIME ZONE 'Europe/Moscow') = day) / 3600.0 AS \"Покрытие, ч\"\nFROM deltas GROUP BY day\n), calendar AS (\n  SELECT day::date FROM generate_series(\n    ($__timeFrom()::timestamptz AT TIME ZONE 'Europe/Moscow')::date,\n    (least($__timeTo()::timestamptz, now()) AT TIME ZONE 'Europe/Moscow')::date,\n    interval '1 day') day\n)\nSELECT to_char(c.day, 'DD.MM.YYYY') AS \"День\",\n       d.\"Учтено, кВт·ч\", d.\"Покрытие, ч\",\n       CASE WHEN d.\"Учтено, кВт·ч\" IS NULL THEN 'Нет измерений для расчёта'\n            WHEN c.day = (now() AT TIME ZONE 'Europe/Moscow')::date THEN 'Сегодня · неполные сутки'\n            WHEN d.\"Покрытие, ч\" < 23 THEN 'Неполные данные'\n            ELSE 'Учтённые интервалы суток' END AS \"Полнота\"\nFROM calendar c LEFT JOIN daily d USING (day) ORDER BY c.day"
         }
       ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 85,
-            "spanNulls": false,
-            "lineInterpolation": "linear",
-            "drawStyle": "bars",
-            "lineWidth": 0
-          },
-          "unit": "suffix:кВт·ч"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Покрытие, ч"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "h"
-              },
-              {
-                "id": "custom.drawStyle",
-                "value": "line"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 1
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.axisSoftMax",
-                "value": 24
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      },
+      "description": "Учтённый расход по календарным дням МСК. Светлые столбцы — неполные дни. Подсказка показывает часы, вошедшие в расчёт. Пропуски более 2 часов, сбросы счётчика и интервалы через полночь исключены.",
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "description": "Только учтённые дельты счётчика внутри суток МСК и выбранного периода. Покрытие в часах показано отдельно; неполные сутки не являются суточным расходом. Пропуски >2 ч, сбросы и переходы суток не учитываются."
+        "renderer": "svg",
+        "editorMode": "code",
+        "getOption": "const frame = context.panel.data.series[0];\nif (!frame?.length) {\n  return { title: { text: 'Нет данных за выбранный период', left: 'center', top: 'middle' } };\n}\nconst fields = Object.fromEntries(frame.fields.map(field => [field.name, field.values]));\nconst days = Array.from(fields['День']);\nconst energy = Array.from(fields['Учтено, кВт·ч']);\nconst hours = Array.from(fields['Покрытие, ч']);\nconst number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });\nreturn {\n  animation: false,\n  title: { subtext: 'Учтённый расход · неполные дни светлее', left: 6, top: 0 },\n  grid: { top: 50, left: 8, right: 12, bottom: 8, containLabel: true },\n  xAxis: { type: 'category', data: days, axisLabel: { hideOverlap: true },\n           axisTick: { alignWithLabel: true } },\n  yAxis: { type: 'value', name: 'кВт·ч', min: 0 },\n  tooltip: {\n    trigger: 'axis', confine: true,\n    formatter(points) {\n      const i = points[0].dataIndex;\n      const box = document.createElement('div');\n      for (const text of [days[i],\n        energy[i] == null ? 'Нет измерений для расчёта' : 'Учтено ' + number.format(energy[i]) + ' кВт·ч',\n        hours[i] == null ? '' : 'В расчёт вошло ' + number.format(hours[i]) + ' ч',\n        fields['Полнота'][i]]) {\n        if (!text) continue;\n        const line = document.createElement('div'); line.textContent = text; box.append(line);\n      }\n      return box;\n    },\n  },\n  series: [{\n    name: 'Учтённый расход', type: 'bar', barMaxWidth: 48,\n    data: energy.map((value, i) => ({ value, itemStyle: {\n      color: '#73BF69', opacity: hours[i] >= 23 ? 1 : 0.5,\n    } })),\n  }],\n};\n"
+      }
     },
     {
       "id": 26,
@@ -1496,43 +1444,75 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT (SELECT value FROM (SELECT CASE\n  WHEN cs.value IS NULL THEN 'нет'\n  WHEN lower(cs.value #>> '{}') IN ('none', 'unknown', '') THEN 'нет'\n  ELSE cs.value #>> '{}'\nEND AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/15') field) AS \"Причина\",\n(SELECT value FROM (SELECT CASE\n  WHEN cs.value IS NULL THEN '—'\n  WHEN lower(cs.value #>> '{}') IN ('none', 'unknown', '') THEN '—'\n  ELSE cs.value #>> '{}'\nEND AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/16') field) AS \"ID\",\n(SELECT value FROM (SELECT CASE\n  WHEN cs.value IS NULL THEN '—'\n  WHEN lower(cs.value #>> '{}') IN ('none', 'unknown', '') THEN '—'\n  ELSE cs.value #>> '{}'\nEND AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/17') field) AS \"Статус\",\n(SELECT value FROM (SELECT now() AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/18') field) AS \"°C аварии\",\n(SELECT value FROM (SELECT CASE\n  WHEN cs.value IS NULL THEN '—'\n  WHEN lower(cs.value #>> '{}') IN ('none', 'unknown', '') THEN '—'\n  ELSE to_char(\n    (cs.value #>> '{}')::timestamptz AT TIME ZONE 'Europe/Moscow',\n    'DD.MM.YYYY HH24:MI'\n  )\nEND AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/19') field) AS \"Время\""
+          "rawSql": "WITH event AS (SELECT (SELECT value FROM (SELECT CASE\n  WHEN cs.value IS NULL THEN 'нет'\n  WHEN lower(cs.value #>> '{}') IN ('none', 'unknown', '') THEN 'нет'\n  ELSE cs.value #>> '{}'\nEND AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/15') field) AS \"Причина\",\n(SELECT value FROM (SELECT CASE\n  WHEN cs.value IS NULL THEN '—'\n  WHEN lower(cs.value #>> '{}') IN ('none', 'unknown', '') THEN '—'\n  ELSE cs.value #>> '{}'\nEND AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/16') field) AS \"ID\",\n(SELECT value FROM (SELECT CASE\n  WHEN cs.value IS NULL THEN '—'\n  WHEN lower(cs.value #>> '{}') IN ('none', 'unknown', '') THEN '—'\n  ELSE cs.value #>> '{}'\nEND AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/17') field) AS \"Статус\",\n(SELECT value FROM (SELECT now() AS time, (cs.value #>> '{}')::double precision AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/18') field) AS \"°C аварии\",\n(SELECT value FROM (SELECT CASE\n  WHEN cs.value IS NULL THEN '—'\n  WHEN lower(cs.value #>> '{}') IN ('none', 'unknown', '') THEN '—'\n  ELSE to_char(\n    (cs.value #>> '{}')::timestamptz AT TIME ZONE 'Europe/Moscow',\n    'DD.MM.YYYY HH24:MI'\n  )\nEND AS value\nFROM current_state cs\nWHERE cs.house_id = 'house' AND replace(cs.ga, '-', '/') = '35/1/19') field) AS \"Время\")\nSELECT item.label AS \"Событие\", item.value AS \"Значение\"\nFROM event CROSS JOIN LATERAL (VALUES\n  (1, 'Дата', \"Время\"::text),\n  (2, 'Тип записи', CASE WHEN \"ID\" LIKE '%synthetic%' THEN 'Тестовая запись'\n                        WHEN \"ID\" IS NULL OR \"ID\" = '—' THEN 'Нет записей'\n                        ELSE 'Событие защиты' END),\n  (3, 'Причина', CASE \"Причина\" WHEN 'sensor_loss' THEN 'Потеря температурных данных GPU'\n                 WHEN 'overheat' THEN 'Перегрев GPU' WHEN 'нет' THEN 'Нет записей'\n                 ELSE \"Причина\" END),\n  (4, 'Результат', CASE \"Статус\" WHEN 'request_accepted' THEN 'Запрос на отключение принят'\n                  WHEN '—' THEN '—' ELSE \"Статус\" END),\n  (5, 'Температура', CASE WHEN \"°C аварии\" >= 0 THEN \"°C аварии\"::text || ' °C' ELSE '—' END)\n) item(pos, label, value) ORDER BY item.pos"
         }
       ],
-      "description": "Одна запись: причина, event_id, статус, температура аварии и время МСК. Поля сохраняют значения current_state.",
+      "description": "Последняя сохранённая запись защиты. synthetic в идентификаторе отмечен как тестовая запись. Принятие запроса на отключение не подтверждает фактическое отключение.",
       "fieldConfig": {
         "defaults": {
-          "noValue": "—"
+          "noValue": "—",
+          "custom": {
+            "wrapText": true
+          }
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "°C аварии"
+              "options": "Событие"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "celsius"
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "-1": {
-                        "text": "—",
-                        "index": 0
-                      }
-                    }
-                  }
-                ]
+                "id": "custom.width",
+                "value": 130
               }
             ]
           }
         ]
+      },
+      "options": {
+        "showHeader": false,
+        "cellHeight": "sm"
       }
     }
-  ]
+  ],
+  "timepicker": {
+    "quick_ranges": [
+      {
+        "display": "1 час",
+        "from": "now-1h",
+        "to": "now"
+      },
+      {
+        "display": "6 часов",
+        "from": "now-6h",
+        "to": "now"
+      },
+      {
+        "display": "24 часа",
+        "from": "now-24h",
+        "to": "now"
+      },
+      {
+        "display": "7 дней",
+        "from": "now-6d/d",
+        "to": "now"
+      },
+      {
+        "display": "Последние 30 дней",
+        "from": "now-29d/d",
+        "to": "now"
+      },
+      {
+        "display": "Этот месяц",
+        "from": "now/M",
+        "to": "now"
+      },
+      {
+        "display": "Последний год",
+        "from": "now-1y",
+        "to": "now"
+      }
+    ]
+  }
 }
