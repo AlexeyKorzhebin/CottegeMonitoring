@@ -68,14 +68,19 @@ def test_battery_freshness_uses_numeric_events_not_snapshot_time():
       ('house','test/old','knx.groupresponse','90'::jsonb,now()-interval '25 hours'),
       ('house','test/old','knx.groupwrite','"invalid"'::jsonb,now())
     ), result AS (""" + sql + """)
-    SELECT count(*) FILTER (WHERE "Заряд"=0 AND "Свежесть KNX"='Свежие данные'),
-      count(*) FILTER (WHERE "Заряд" IS NULL AND "Последний заряд без свежих данных" IN (80,90)
+    SELECT count(*) FILTER (WHERE "Заряд, %"=0 AND "Заряд"='red|0 %' AND "Свежесть KNX"='Свежие данные'),
+      count(*) FILTER (WHERE "Заряд, %" IN (80,90) AND "Заряд" IN ('red|80 %','red|90 %')
+        AND "Последнее событие KNX" LIKE 'red|%'
         AND "Свежесть KNX"='Нет свежих данных') FROM result;"""
     result = subprocess.run([*shlex.split(command), "-XqAt", "-v", "ON_ERROR_STOP=1"],
                             input=fixture, text=True, capture_output=True, check=True)
     assert result.stdout.strip() == "1|2"
-    override = next(o for o in panel["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Свежесть KNX")
-    assert any(p["id"] == "mappings" and p["value"][0]["options"]["Нет свежих данных"]["color"] == "red" for p in override["properties"])
+    assert "Последний заряд без свежих данных" not in sql
+    for name in ("Заряд", "Последнее событие KNX"):
+        override = next(o for o in panel["fieldConfig"]["overrides"] if o["matcher"]["options"] == name)
+        mappings = next(p["value"] for p in override["properties"] if p["id"] == "mappings")
+        assert mappings[0]["options"]["result"] == {"text": "$1", "color": "red"}
+
 
 
 def test_relay_missing_snapshot_is_unknown_instead_of_off():

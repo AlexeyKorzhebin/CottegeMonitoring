@@ -2297,15 +2297,6 @@ def batteries():
     panels.append(row("Заряд батареек Zigbee", y))
     y += 1
 
-    bat_thresholds = {
-        "mode": "absolute",
-        "steps": [
-            {"color": "dark-red", "value": None},
-            {"color": "dark-red", "value": 0},
-            {"color": "dark-yellow", "value": 20},
-            {"color": "dark-green", "value": 50},
-        ],
-    }
     battery_names = BATTERIES + [("Датчик движения 1", "32/7/15")]
     name_cases = " ".join(f"WHEN '{ga}' THEN '{name}'" for name, ga in battery_names)
     battery_name = f"CASE o.ga {name_cases} ELSE replace(replace(o.name, 'zb_sensor_', ''), '_battery', '') END"
@@ -2321,17 +2312,25 @@ def batteries():
             f"""
 SELECT
   {battery_name} AS "Устройство",
-  CASE WHEN last_event.ts >= now() - interval '24 hours'
-         AND last_event.ts <= now() AND jsonb_typeof(cs.value) = 'number'
-       THEN round((cs.value #>> '{{}}')::numeric, 0) END AS "Заряд",
-  CASE WHEN (last_event.ts IS NULL OR last_event.ts < now() - interval '24 hours' OR last_event.ts > now())
-         AND jsonb_typeof(cs.value) = 'number'
-       THEN round((cs.value #>> '{{}}')::numeric, 0) END AS "Последний заряд без свежих данных",
+  CASE WHEN jsonb_typeof(cs.value) = 'number'
+       THEN round((cs.value #>> '{{}}')::numeric, 0) END AS "Заряд, %",
+  CASE WHEN jsonb_typeof(cs.value) != 'number' OR cs.value IS NULL THEN 'red|Нет данных'
+       ELSE CASE
+         WHEN last_event.ts IS NULL OR last_event.ts < now() - interval '24 hours'
+              OR last_event.ts > now() THEN 'red|'
+         WHEN (cs.value #>> '{{}}')::numeric < 20 THEN 'red|'
+         WHEN (cs.value #>> '{{}}')::numeric < 50 THEN 'yellow|'
+         ELSE 'green|' END || round((cs.value #>> '{{}}')::numeric, 0)::text || ' %'
+       END AS "Заряд",
   CASE WHEN last_event.ts >= now() - interval '24 hours' AND last_event.ts <= now()
        THEN 'Свежие данные' ELSE 'Нет свежих данных' END AS "Свежесть KNX",
   cs.ts AS "Снимок обновлён",
   round(extract(epoch FROM (now() - last_event.ts)) / 3600, 1) AS "Часов без события KNX",
-  to_char(last_event.ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI') AS "Последнее событие KNX"
+  CASE WHEN last_event.ts IS NULL THEN 'red|Нет данных'
+       ELSE CASE WHEN last_event.ts < now() - interval '24 hours' OR last_event.ts > now()
+                 THEN 'red|' ELSE '' END
+         || to_char(last_event.ts AT TIME ZONE 'Europe/Moscow', 'DD.MM.YYYY HH24:MI')
+       END AS "Последнее событие KNX"
 FROM objects o
 LEFT JOIN current_state cs ON cs.house_id = o.house_id AND {CS_JOIN} = o.ga
 LEFT JOIN LATERAL (
@@ -2343,57 +2342,36 @@ LEFT JOIN LATERAL (
 ) last_event ON true
 WHERE o.house_id = 'house'
   AND o.tags LIKE '%battery%'
-ORDER BY "Заряд" ASC NULLS LAST, "Устройство"
+ORDER BY "Заряд, %" ASC NULLS LAST, "Устройство"
 """.strip(),
             description=(
                 "🟢 ≥50% · 🟡 20–49% · 🔴 <20%. "
-                "Заряд окрашен только при числовом событии KNX за последние 24 часа; более старый заряд показан отдельно. Время — последнее числовое событие KNX от Logic Machine; "
+                "При отсутствии числового события KNX за последние 24 часа заряд и дата красные независимо от процента. Время — последнее числовое событие KNX от Logic Machine; "
                 "«Часов без события KNX» показывает давность значения; снимок может обновляться опросом. Пустой заряд — нет данных, 0% — измеренный ноль. Событие не подтверждает связь с самим Zigbee-датчиком. Время указано по Москве."
             ),
             field_config={
-                "defaults": {"noValue": "Нет данных"},
+                "defaults": {"noValue": "Нет данных", "color": {"mode": "fixed", "fixedColor": "#d8d9da"}},
                 "overrides": [
                     {
-                        "matcher": {"id": "byName", "options": "Заряд"},
+                        "matcher": {"id": "byName", "options": name},
                         "properties": [
-                            {"id": "unit", "value": "percent"},
-                            {"id": "decimals", "value": 0},
-                            {"id": "custom.width", "value": 100},
-                            {"id": "thresholds", "value": bat_thresholds},
-                            {
-                                "id": "custom.cellOptions",
-                                "value": {"type": "color-background", "mode": "basic"},
-                            },
-                        ],
-                    },
-                    {
-                        "matcher": {"id": "byName", "options": "Свежесть KNX"},
-                        "properties": [
-                            {"id": "displayName", "value": "Данные"},
-                            {"id": "custom.width", "value": 180},
-                            {"id": "mappings", "value": [{"type": "value", "options": {
-                                "Нет свежих данных": {"text": "Нет свежих данных", "color": "red"},
-                            }}]},
-                            {"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "basic"}},
-                        ],
-                    },
-                    {
-                        "matcher": {"id": "byName", "options": "Последний заряд без свежих данных"},
-                        "properties": [
-                            {"id": "displayName", "value": "Было"},
-                            {"id": "custom.width", "value": 80},
-                            {"id": "noValue", "value": "—"},
-                            {"id": "unit", "value": "percent"},
-                            {"id": "decimals", "value": 0},
-                        ],
-                    },
-                    {
-                        "matcher": {"id": "byName", "options": "Последнее событие KNX"},
-                        "properties": [
-                            {"id": "displayName", "value": "Последнее показание"},
-                            {"id": "custom.width", "value": 190},
+                            {"id": "displayName", "value": label},
+                            {"id": "custom.width", "value": width},
+                            {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                            # A per-cell prefix carries the SQL freshness decision;
+                            # native regex mappings strip it and colour the value.
+                            {"id": "mappings", "value": [
+                                {"type": "regex", "options": {
+                                    "pattern": "^" + color + r"\|(.*)$",
+                                    "result": {"text": "$1", "color": color},
+                                }} for color in ("red", "yellow", "green")
+                            ]},
                         ],
                     }
+                    for name, label, width in (
+                        ("Заряд", "Заряд", 160),
+                        ("Последнее событие KNX", "Последнее показание", 250),
+                    )
                 ],
             },
         )
@@ -2427,7 +2405,8 @@ ORDER BY e.ts""",
     battery_table = next(p for p in result["panels"] if p["type"] == "table")
     battery_table["options"] = {"cellHeight": "sm", "showHeader": True}
     battery_table["transformations"] = [{"id": "organize", "options": {
-        "excludeByName": {"Часов без события KNX": True, "Снимок обновлён": True},
+        "excludeByName": {"Часов без события KNX": True, "Снимок обновлён": True,
+                          "Заряд, %": True, "Свежесть KNX": True},
     }}]
     battery_table["fieldConfig"]["overrides"].append({
         "matcher": {"id": "byName", "options": "Снимок обновлён"},
