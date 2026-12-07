@@ -414,6 +414,86 @@
       "description": "Все зоны ТП из manage_warm_floor (1/3/*), не только комнаты с картой. В т.ч. тамбур, холлы, ванные, кабинет, гостевая. Архив LM — средние за интервалы, отдельно от событий."
     },
     {
+      "id": 1002,
+      "type": "stat",
+      "title": "Реле зон сейчас",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 37
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT\n  now() AS time,\n  CASE WHEN CASE WHEN lower(cs.value #>> '{}') IN ('true','t','1') THEN 1 ELSE 0 END = 1 THEN 1 ELSE 0 END AS value,\n  replace(replace(o.name, 'ТП - ', ''), ' :status', '') AS metric\nFROM objects o\nJOIN current_state cs ON cs.house_id = o.house_id AND replace(cs.ga, '-', '/') = o.ga\nWHERE o.house_id = 'house'\n  AND o.tags LIKE '%heat%'\n  AND o.tags LIKE '%status%'\n  AND o.tags NOT LIKE '%control%'\n  AND o.ga IN (SELECT ga FROM (VALUES ('1/5/2', 'Тамбур'), ('1/5/3', 'Холл 1эт'), ('1/5/4', 'Спальня 1эт'), ('1/5/5', 'Гостиная'), ('1/5/6', 'Гостиная'), ('1/5/7', 'Кухня'), ('1/5/8', 'Ванная 1эт'), ('1/5/10', 'Холл 2эт'), ('1/5/11', 'Гостевая'), ('1/5/12', 'Настя'), ('1/5/13', 'Тим'), ('1/5/14', 'Ванная 2эт'), ('1/5/15', 'Кабинет')) rooms(ga, room) WHERE room IN (${climate_room:sqlstring}))\nORDER BY time, metric"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#3A3A3A",
+                "value": null
+              },
+              {
+                "color": "#3A3A3A",
+                "value": 0
+              },
+              {
+                "color": "#E85D04",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "○",
+                  "index": 0
+                },
+                "1": {
+                  "text": "греет",
+                  "index": 1
+                }
+              }
+            }
+          ]
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value_and_name",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "description": "Оранжевая плитка = реле зоны греет. Статусы 1/5/*."
+    },
+    {
       "id": 10,
       "type": "row",
       "title": "Реле отопления (история)",
@@ -421,7 +501,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 37
+        "y": 42
       },
       "collapsed": false
     },
@@ -437,7 +517,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 43
       },
       "targets": [
         {
@@ -513,7 +593,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 50
+        "y": 55
       },
       "targets": [
         {
@@ -537,7 +617,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 50
+        "y": 55
       },
       "targets": [
         {

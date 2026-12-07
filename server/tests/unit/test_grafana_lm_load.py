@@ -32,3 +32,14 @@ FROM result;
         input=fixture, text=True, capture_output=True, check=True,
     )
     assert result.stdout.strip() == "42|14|1.500|1|1|41|3"
+
+
+def test_all_three_current_load_cards_keep_their_links_and_use_their_own_measurements():
+    dashboard = Path(__file__).resolve().parents[2] / "deploy/grafana/dashboards/cottage_lm_load.json"
+    panels = {p["id"]: p for p in json.loads(dashboard.read_text())["panels"]}
+    for panel_id, name, ga in [(3, "load1", "34/1/6"), (4, "load5", "34/1/7"), (5, "load15", "34/1/8")]:
+        panel = panels[panel_id]
+        assert panel["type"] == "stat"
+        assert panel["title"].split(" · ")[0] == name
+        assert f"e.ga = '{ga}'" in panel["targets"][0]["rawSql"]
+        assert panel["gridPos"]["y"] < panels[8]["gridPos"]["y"]

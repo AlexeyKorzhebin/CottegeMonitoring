@@ -706,7 +706,7 @@ def _floor_temp_history_sql(zones: list[tuple[str, str, str]]) -> str:
     return _wide_avg_sql([(name, floor_ga) for name, floor_ga, _relay in zones])
 
 
-def heat_tiles(title, x, y, w, h, description=None):
+def heat_tiles(title, x, y, w, h, description=None, room_filter=None):
     """Glanceable floor-relay grid: orange = heating, dark = off. Status 1/5/*."""
     sql = f"""
 SELECT
@@ -718,7 +718,7 @@ JOIN current_state cs ON cs.house_id = o.house_id AND {CS_JOIN} = o.ga
 WHERE o.house_id = 'house'
   AND o.tags LIKE '%heat%'
   AND o.tags LIKE '%status%'
-  AND o.tags NOT LIKE '%control%'
+  AND o.tags NOT LIKE '%control%'{chr(10) + '  ' + room_filter if room_filter else ''}
 ORDER BY time, metric
 """.strip()
     p = panel_common(title, "stat", x, y, w, h)
@@ -2030,6 +2030,16 @@ ORDER BY z.zone
     }
     y += 10
 
+    relay_rooms = ", ".join(
+        f"('{relay}', '{room}')"
+        for (_, _, relay), (room, _) in zip(HEAT_ZONES, _CLIMATE_ROOMS)
+    )
+    panels.append(heat_tiles(
+        "Реле зон сейчас", 0, y, 24, 5,
+        room_filter=f"AND o.ga IN (SELECT ga FROM (VALUES {relay_rooms}) rooms(ga, room) "
+                    "WHERE room IN (${climate_room:sqlstring}))",
+    ))
+    y += 5
     panels.append(row("Реле отопления (история)", y))
     y += 1
     heat_relays = [(name, relay_ga) for name, _floor, relay_ga in HEAT_ZONES]
@@ -2089,6 +2099,8 @@ ORDER BY o.ga""",
     for panel in result["panels"]:
         if panel["title"] == "Улица — отдельная шкала":
             panel["id"] = 1001
+        elif panel["title"] == "Реле зон сейчас":
+            panel["id"] = 1002
         else:
             stable_id += 1
             panel["id"] = stable_id
@@ -2340,24 +2352,33 @@ def lm_load():
     panels.append(row("Сейчас (loadavg LM)", y))
     y += 1
 
-    current = stat(
-        "load15 · порог 2,0", 0, y, 5, 6,
-        f"""SELECT (
+    for column, (name, ga) in enumerate((
+        ("load1", "34/1/6"), ("load5", "34/1/7"), ("load15", "34/1/8"),
+    )):
+        description = "Последнее измерение за 15 минут."
+        if name == "load15":
+            description += " Предупреждение в Telegram при load15 > 2,0 в течение 10 минут."
+        current = stat(
+            "load15 · порог 2,0" if name == "load15" else name,
+            column * 8, y, 8, 3,
+            f"""SELECT (
   SELECT {NUM} FROM events e
-  WHERE e.house_id = 'house' AND e.ga = '34/1/8'
+  WHERE e.house_id = 'house' AND e.ga = '{ga}'
+    AND jsonb_typeof(e.value) = 'number'
     AND e.ts BETWEEN now() - interval '15 minutes' AND now()
   ORDER BY e.ts DESC LIMIT 1
 ) AS value""",
-        decimals=2, graph_mode="none", text_mode="value",
-        no_value="Нет свежих измерений",
-        mappings=[{"type": "special", "options": {"match": "null",
-                   "result": {"text": "Нет свежих измерений", "color": "orange"}}}],
-        description="Последнее измерение за 15 минут. Предупреждение в Telegram при load15 > 2,0 в течение 10 минут.",
-    )
-    current["fieldConfig"]["defaults"]["thresholds"] = LOAD_THRESHOLDS
-    panels.append(current)
+            decimals=2, graph_mode="none", text_mode="value",
+            no_value="Нет свежих измерений",
+            mappings=[{"type": "special", "options": {"match": "null",
+                       "result": {"text": "Нет свежих измерений", "color": "orange"}}}],
+            description=description,
+        )
+        current["fieldConfig"]["defaults"]["thresholds"] = LOAD_THRESHOLDS
+        panels.append(current)
+    y += 3
     ts = timeseries(
-        "Loadavg LM (1 / 5 / 15 мин)", 5, y, 19, 9,
+        "Loadavg LM (1 / 5 / 15 мин)", 0, y, 24, 8,
         f"""
 SELECT
   $__timeGroupAlias(e.ts, $__interval),
@@ -2378,7 +2399,7 @@ GROUP BY 1 ORDER BY 1
     ts["fieldConfig"]["defaults"]["custom"]["thresholdsStyle"] = {"mode": "dashed"}
     ts["options"]["legend"]["calcs"] = ["lastNotNull"]
     panels.append(ts)
-    y += 10
+    y += 8
 
     panels.append(row("По дням (MSK)", y))
     y += 1
@@ -2422,8 +2443,8 @@ ORDER BY days.ago, metric.pos
         ["cottage", "load", "logicmachine"],
         refresh="1m",
     )
-    # Existing links to load15, history and the daily table remain valid.
-    for panel, panel_id in zip(panels, (1, 2, 5, 8, 9, 10)):
+    # Keep the original links to the three current readings, history and daily table.
+    for panel, panel_id in zip(panels, (1, 2, 3, 4, 5, 8, 9, 10)):
         panel["id"] = panel_id
     result["timezone"] = "Europe/Moscow"
     return result

@@ -55,6 +55,19 @@ def test_duration_retains_off_and_unknown_rooms():
     assert "hi > lo" in sql
 
 
+def test_climate_current_relay_tiles_follow_room_selection():
+    g = generator()
+    panels = g.climate()["panels"]
+    tiles = next(p for p in panels if p["title"] == "Реле зон сейчас")
+    sql = tiles["targets"][0]["rawSql"]
+    assert tiles["id"] == 1002
+    assert "${climate_room:sqlstring}" in sql
+    assert "('1/5/5', 'Гостиная')" in sql and "('1/5/6', 'Гостиная')" in sql
+    assert all(relay in sql for _, _, relay in g.HEAT_ZONES)
+    history = next(p for p in panels if p["title"] == "Реле отопления (история)")
+    assert tiles["gridPos"]["y"] + tiles["gridPos"]["h"] <= history["gridPos"]["y"]
+
+
 def test_postgres_state_intervals_and_ties():
     """Opt-in read-only SQL check; events is a query-local synthetic relation."""
     import json

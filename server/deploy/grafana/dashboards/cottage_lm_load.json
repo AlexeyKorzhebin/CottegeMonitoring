@@ -120,16 +120,16 @@
       "collapsed": false
     },
     {
-      "id": 5,
+      "id": 3,
       "type": "stat",
-      "title": "load15 · порог 2,0",
+      "title": "load1",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 6,
-        "w": 5,
+        "h": 3,
+        "w": 8,
         "x": 0,
         "y": 3
       },
@@ -138,7 +138,159 @@
           "refId": "A",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT (\n  SELECT (e.value #>> '{}')::double precision FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '34/1/8'\n    AND e.ts BETWEEN now() - interval '15 minutes' AND now()\n  ORDER BY e.ts DESC LIMIT 1\n) AS value"
+          "rawSql": "SELECT (\n  SELECT (e.value #>> '{}')::double precision FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '34/1/6'\n    AND jsonb_typeof(e.value) = 'number'\n    AND e.ts BETWEEN now() - interval '15 minutes' AND now()\n  ORDER BY e.ts DESC LIMIT 1\n) AS value"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет свежих измерений",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "noValue": "Нет свежих измерений",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "semi-dark-green",
+                "value": null
+              },
+              {
+                "color": "semi-dark-yellow",
+                "value": 1.0
+              },
+              {
+                "color": "orange",
+                "value": 1.5
+              },
+              {
+                "color": "semi-dark-red",
+                "value": 2.0
+              }
+            ]
+          }
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "Последнее измерение за 15 минут."
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "load5",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 8,
+        "x": 8,
+        "y": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT (\n  SELECT (e.value #>> '{}')::double precision FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '34/1/7'\n    AND jsonb_typeof(e.value) = 'number'\n    AND e.ts BETWEEN now() - interval '15 minutes' AND now()\n  ORDER BY e.ts DESC LIMIT 1\n) AS value"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет свежих измерений",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "noValue": "Нет свежих измерений",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "semi-dark-green",
+                "value": null
+              },
+              {
+                "color": "semi-dark-yellow",
+                "value": 1.0
+              },
+              {
+                "color": "orange",
+                "value": 1.5
+              },
+              {
+                "color": "semi-dark-red",
+                "value": 2.0
+              }
+            ]
+          }
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "description": "Последнее измерение за 15 минут."
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "load15 · порог 2,0",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 8,
+        "x": 16,
+        "y": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT (\n  SELECT (e.value #>> '{}')::double precision FROM events e\n  WHERE e.house_id = 'house' AND e.ga = '34/1/8'\n    AND jsonb_typeof(e.value) = 'number'\n    AND e.ts BETWEEN now() - interval '15 minutes' AND now()\n  ORDER BY e.ts DESC LIMIT 1\n) AS value"
         }
       ],
       "fieldConfig": {
@@ -204,10 +356,10 @@
         "uid": "cottage-monitoring-pg"
       },
       "gridPos": {
-        "h": 9,
-        "w": 19,
-        "x": 5,
-        "y": 3
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 6
       },
       "targets": [
         {
@@ -267,7 +419,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 14
       },
       "collapsed": false
     },
@@ -283,7 +435,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 15
       },
       "targets": [
         {
