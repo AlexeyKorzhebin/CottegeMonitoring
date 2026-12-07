@@ -75,12 +75,9 @@ def test_ai_srv_pwm_is_percent_of_255() -> None:
 def test_ai_srv_text_stats_avoid_grafana_nodata() -> None:
     mod = _load_generate_dashboards()
     dash = mod.ai_srv()
-    serial = next(p for p in dash["panels"] if p.get("title") == "Serial")
-    protection = next(p for p in dash["panels"] if p.get("title") == "Защита")
-    for panel in (serial, protection):
-        sql = panel["targets"][0]["rawSql"]
-        assert "AS time" not in sql
-        assert panel["options"]["reduceOptions"]["fields"] == "/^value$/"
+    status = next(p for p in dash["panels"] if p.get("title") == "Состояние AI-SRV")
+    assert status["type"] == "table"
+    assert "Контроллер охлаждения" in status["targets"][0]["rawSql"]
     accident = next(p for p in dash["panels"] if p.get("title") == "Последняя авария")
     sql = accident["targets"][0]["rawSql"]
     assert "Europe/Moscow" in sql
@@ -117,7 +114,7 @@ def test_ai_srv_history_holds_sparse_series_across_range() -> None:
 def test_ai_srv_online_follows_fresh_measurements() -> None:
     mod = _load_generate_dashboards()
     dash = mod.ai_srv()
-    online = next(p for p in dash["panels"] if p.get("title") == "Online")
+    online = next(p for p in dash["panels"] if p.get("title") == "Состояние AI-SRV")
     sql = online["targets"][0]["rawSql"]
     assert "interval '3 minutes'" in sql
     for ga in ("35/1/2", "35/1/3", "35/1/4", "35/1/8", "35/1/10"):
@@ -230,19 +227,15 @@ def test_plug_status_shared_query_and_panel_ids():
                      "interval '10 minutes'", "last_ts IS NULL"):
         assert fragment in sql
     dash = mod.ai_srv()
-    status = next(p for p in dash["panels"] if p["title"] == "Измерения розетки AI-SRV")
-    host_status = next(p for p in dash["panels"] if p["title"] == "Данные")
-    assert status["id"] == 27
-    assert status["gridPos"]["y"] == host_status["gridPos"]["y"]
-    assert status["options"]["colorMode"] == "background"
-    labels = status["fieldConfig"]["defaults"]["mappings"][0]["options"]
-    assert labels["0"]["color"] == "green"
-    assert all(labels[str(n)]["color"] == "red" for n in range(1, 5))
+    status = next(p for p in dash["panels"] if p["title"] == "Состояние AI-SRV")
+    assert status["id"] == 3
+    assert status["type"] == "table"
     assert sql in status["targets"][0]["rawSql"]
+    assert "string_agg(lower(channel)" in status["targets"][0]["rawSql"]
+    assert all(p["title"] not in ("Online", "Serial", "Защита", "Данные",
+                                 "Измерения розетки AI-SRV") for p in dash["panels"])
     attention = next(p for p in mod.overview()["panels"] if p["title"] == "Что требует внимания")
     assert sql in attention["targets"][0]["rawSql"]
-    assert "Europe/Moscow" in attention["targets"][0]["rawSql"]
-    assert next(p for p in dash["panels"] if p["title"] == "Online")["id"] == 3
 
 
 def test_plug_freshness_postgres_fixtures():

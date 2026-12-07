@@ -2800,6 +2800,40 @@ FROM deltas GROUP BY day ORDER BY day
 """.strip()
 
 
+def _ai_srv_status_sql():
+    return f"""
+WITH host AS ({_ai_srv_online_sql()}),
+serial AS ({_ai_srv_text_sql("35/1/5")}),
+protection AS ({_ai_srv_text_sql("35/1/6")}),
+plug AS ({AI_PLUG_FRESHNESS_SQL})
+SELECT label AS "Что проверяется", status AS "Состояние"
+FROM (
+  SELECT 1 AS pos, 'Связь с сервером' AS label,
+    CASE WHEN value = 1 THEN 'Измерения поступают'
+         ELSE 'Нет связи или измерений более 3 минут' END AS status FROM host
+  UNION ALL
+  SELECT 2, 'Контроллер охлаждения',
+    CASE WHEN (SELECT value FROM host) = 0 THEN 'Нет связи с сервером'
+         WHEN value = 'connected' THEN 'Подключён'
+         WHEN value = 'error' THEN 'Ошибка подключения'
+         WHEN value = 'offline' THEN 'Нет связи'
+         ELSE 'Нет подтверждения подключения' END FROM serial
+  UNION ALL
+  SELECT 3, 'Защита от перегрева',
+    CASE WHEN (SELECT value FROM host) = 0 THEN 'Нет связи с сервером'
+         WHEN value = 'monitoring' THEN 'Контролирует перегрев'
+         WHEN value = 'sensor_unavailable' THEN 'Датчик температуры недоступен'
+         WHEN value = 'alarm' THEN 'Сработала защита'
+         ELSE 'Нет подтверждения работы защиты' END FROM protection
+  UNION ALL
+  SELECT 4, 'Данные розетки',
+    CASE WHEN bool_or(is_stale) THEN 'Нет измерений более 10 минут · ' ||
+      string_agg(lower(channel), ', ' ORDER BY ga) FILTER (WHERE is_stale)
+    ELSE 'Измерения поступают' END FROM plug
+) statuses ORDER BY pos
+""".strip()
+
+
 def ai_srv():
     """GPU host AI-SRV metrics from GA 35/1/1..19 plus plug 32/6/6 and 35/1/20–23."""
     global _PANEL_ID
@@ -2811,21 +2845,27 @@ def ai_srv():
     panels.append(row("Сейчас", y))
     y += 1
 
-    panels.append(
-        on_off_stat(
-            "Online",
-            0,
-            y,
-            4,
-            3,
-            _ai_srv_online_sql(),
-            description=(
-                "ON только если за 3 минуты были измерения хоста "
-                "(температура, RPM, PWM, GPU, мощность). "
-                "Последнее «online» в KNX после включения дома не считается."
-            ),
-        )
-    )
+    panels.append(table(
+        "Состояние AI-SRV", 0, y, 24, 5, _ai_srv_status_sql(),
+        description="Связь с сервером подтверждают измерения за 3 минуты. "
+                    "Для розетки проверяются все четыре канала за 10 минут.",
+        field_config={"defaults": {"color": {"mode": "fixed", "fixedColor": "red"}},
+                      "overrides": [{
+                          "matcher": {"id": "byName", "options": "Состояние"},
+                          "properties": [
+                              {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                              {"id": "mappings", "value": [{"type": "value", "options": {
+                                  text: {"text": text, "color": "green"}
+                                  for text in ("Измерения поступают", "Подключён", "Контролирует перегрев")
+                              }}]},
+                          ],
+                      }, {
+                          "matcher": {"id": "byName", "options": "Что проверяется"},
+                          "properties": [{"id": "custom.width", "value": 260}],
+                      }]},
+    ))
+    panels[-1]["options"] = {"cellHeight": "sm", "showHeader": False}
+    y += 5
     temp_stat = stat(
         "Температура",
         4,
@@ -2880,85 +2920,10 @@ def ai_srv():
     )
     pwm_stat["fieldConfig"]["defaults"]["thresholds"] = AI_PWM_THRESHOLDS
     panels.append(pwm_stat)
-    panels.append(
-        stat(
-            "Serial",
-            4,
-            y,
-            4,
-            4,
-            _ai_srv_text_sql("35/1/5"),
-            decimals=0,
-            graph_mode="none",
-            text_mode="value",
-            color_mode="background",
-            no_value="нет данных",
-            reduce_fields="/^value$/",
-            mappings=[
-                {
-                    "type": "value",
-                    "options": {
-                        "connected": {"text": "connected", "color": "green", "index": 0},
-                        "error": {"text": "error", "color": "red", "index": 1},
-                        "offline": {"text": "offline", "color": "red", "index": 2},
-                        "нет данных": {"text": "нет данных", "color": "text", "index": 3},
-                    },
-                }
-            ],
-            description=(
-                "GA 35/1/5 serial_state. Без свежих измерений хоста — offline, "
-                "даже если в KNX осталось connected."
-            ),
-        )
-    )
-    panels.append(
-        stat(
-            "Защита",
-            8,
-            y,
-            4,
-            4,
-            _ai_srv_text_sql("35/1/6"),
-            decimals=0,
-            graph_mode="none",
-            text_mode="value",
-            color_mode="background",
-            no_value="нет данных",
-            reduce_fields="/^value$/",
-            mappings=[
-                {
-                    "type": "value",
-                    "options": {
-                        "monitoring": {"text": "monitoring", "color": "green", "index": 0},
-                        "sensor_unavailable": {
-                            "text": "sensor_unavailable",
-                            "color": "orange",
-                            "index": 1,
-                        },
-                        "alarm": {"text": "alarm", "color": "red", "index": 2},
-                        "offline": {"text": "offline", "color": "red", "index": 3},
-                        "нет данных": {"text": "нет данных", "color": "text", "index": 4},
-                    },
-                }
-            ],
-            description="GA 35/1/6 protection_state. Без свежих измерений хоста — offline.",
-        )
-    )
     for panel in panels:
-        if panel.get("title") in ("Serial", "Защита"):
-            panel["gridPos"]["h"] = 3
-        elif panel.get("title") in ("Температура", "RPM", "PWM"):
-            panel["gridPos"].update({"x": {"Температура": 0, "RPM": 8, "PWM": 16}[panel["title"]], "y": y + 3, "w": 8, "h": 4})
-    panels.append(stat(
-        "Данные", 12, y, 6, 3, _ai_srv_online_sql(), decimals=0,
-        text_mode="value", graph_mode="none", reduce_fields="/^value$/",
-        mappings=[{"type": "value", "options": {
-            "1": {"text": "Актуальны", "color": "green", "index": 0},
-            "0": {"text": "Нет свежих измерений", "color": "orange", "index": 1},
-        }}],
-        description="Свежесть измерений хоста — до 3 минут. Учитывается состояние подключения.",
-    ))
-    y += 7
+        if panel.get("title") in ("Температура", "RPM", "PWM"):
+            panel["gridPos"].update({"x": {"Температура": 0, "RPM": 8, "PWM": 16}[panel["title"]], "y": y, "w": 8, "h": 4})
+    y += 4
 
     used_stat = stat(
         "VRAM занято",
@@ -3287,23 +3252,6 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
             "properties": [{"id": "unit", "value": "celsius"}, {"id": "mappings", "value": AI_MISSING_NUM_MAPPINGS}],
         }]}))
 
-    # Allocate the new ID last so all previously saved panel links still work.
-    host_status = next(i for i, p in enumerate(panels) if p["title"] == "Данные")
-    status = stat(
-        "Измерения розетки AI-SRV", 18, panels[host_status]["gridPos"]["y"], 6, 3,
-        f"SELECT count(*) FILTER (WHERE is_stale) AS value FROM ({AI_PLUG_FRESHNESS_SQL}) channels",
-        decimals=0, graph_mode="none", text_mode="value", color_mode="background",
-        mappings=[{"type": "value", "options": {
-            str(i): {"text": label, "color": "red" if i else "green", "index": i}
-            for i, label in enumerate(("Поступают", "Задержка · 1 из 4", "Задержка · 2 из 4",
-                                       "Задержка · 3 из 4", "Нет данных 10 мин"))
-        }}],
-        description="Поступление мощности, тока, напряжения и энергии за последние 10 минут.",
-    )
-    status["fieldConfig"]["defaults"]["links"] = [{
-        "title": "Что требует внимания", "url": "/grafana/d/cottage-overview/?viewPanel=12",
-    }]
-    panels.append(status)
     result = dashboard(
         "Cottage — AI-SRV",
         "cottage-ai-srv",
@@ -3311,7 +3259,9 @@ WHERE cs.house_id = 'house' AND {CS_JOIN} = '{AI_SRV_PLUG_STATUS_GA}'
         ["cottage", "gpu", "ai-srv"],
         refresh="30s",
     )
-    panels.insert(host_status + 1, panels.pop())
+    # Reuse the former Online panel link and preserve every measurement/history link.
+    for panel, panel_id in zip(panels, [1, 2, 3, 4, 5, 6, *range(10, 27)]):
+        panel["id"] = panel_id
     return result
 
 
