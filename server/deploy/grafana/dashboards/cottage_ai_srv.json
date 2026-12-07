@@ -1196,7 +1196,7 @@
     {
       "id": 18,
       "type": "stat",
-      "title": "Мощность розетки",
+      "title": "Мощность",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
@@ -1263,7 +1263,7 @@
     {
       "id": 19,
       "type": "stat",
-      "title": "Ток розетки",
+      "title": "Ток",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
@@ -1330,7 +1330,7 @@
     {
       "id": 20,
       "type": "stat",
-      "title": "Напряжение розетки",
+      "title": "Напряжение",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
@@ -1397,7 +1397,7 @@
     {
       "id": 21,
       "type": "stat",
-      "title": "Энергия розетки",
+      "title": "Энергия",
       "datasource": {
         "type": "postgres",
         "uid": "cottage-monitoring-pg"
