@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 DS = {"type": "postgres", "uid": "cottage-monitoring-pg"}
@@ -2297,7 +2298,14 @@ def batteries():
     panels.append(row("Заряд батареек Zigbee", y))
     y += 1
 
-    battery_names = BATTERIES + [("Датчик движения 1", "32/7/15")]
+    # Keep the sensor_N identifier from the MQTT topic, not the KNX GA suffix.
+    mqtt_source = (Path(__file__).resolve().parents[3] / "cm-client/scripts/mqtt_listen.lua").read_text(encoding="utf-8")
+    sensor_numbers = {ga: number for number, ga in re.findall(
+        r"\['zigbee2mqtt/sensor_(\d+)_[^']+'\]\s*=\s*\{[^\n}]*\bbattery\s*=\s*\"([^\"]+)\"",
+        mqtt_source,
+    )}
+    battery_names = [(f"{name} ({sensor_numbers[ga]})", ga) for name, ga in BATTERIES]
+    battery_names.append(("Датчик движения (1)", "32/7/15"))
     name_cases = " ".join(f"WHEN '{ga}' THEN '{name}'" for name, ga in battery_names)
     battery_name = f"CASE o.ga {name_cases} ELSE replace(replace(o.name, 'zb_sensor_', ''), '_battery', '') END"
 
@@ -2422,7 +2430,7 @@ ORDER BY e.ts""",
         "datasource": DS, "refresh": 1, "multi": False, "includeAll": False,
         "query": f"SELECT {battery_name} AS __text, o.ga AS __value FROM objects o "
                  "WHERE o.house_id = 'house' AND o.tags LIKE '%battery%' ORDER BY __text",
-        "current": {"text": "Серверная", "value": "33/1/3"},
+        "current": {"text": next(name for name, ga in battery_names if ga == "33/1/3"), "value": "33/1/3"},
         "options": [], "skipUrlSync": False,
     }]}
     return result
