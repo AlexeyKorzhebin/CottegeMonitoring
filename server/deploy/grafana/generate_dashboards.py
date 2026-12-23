@@ -1105,6 +1105,18 @@ SELECT m.* FROM bounds b CROSS JOIN LATERAL energy_monthly_cached(
 """.strip()
 
 
+def energy_boundary_sql(at):
+    """Match the daily rollup, which assigns month-boundary deltas to the new month."""
+    local = f"({at} AT TIME ZONE '{ENERGY_TIMEZONE}')"
+    return f"""SELECT e.ts, {ENERGY_VALUE} AS kwh FROM energy_monthly_samples e
+        WHERE {ENERGY_FILTER}
+          AND e.ts BETWEEN {at} - interval '10 minutes' AND {at} + interval '10 minutes'
+          AND e.ts <= now()
+          AND CASE WHEN {local} = date_trunc('month', {local}) THEN e.ts < {at}
+                   WHEN {local}::time = time '00:00' THEN true ELSE e.ts <= {at} END
+        ORDER BY abs(extract(epoch FROM e.ts - {at})), e.ts, {ENERGY_VALUE} DESC LIMIT 1"""
+
+
 def energy_selected_days_sql(start="$__timeFrom()", stop="$__timeTo()"):
     """Keep canonical daily charges; measure only clipped boundary days anew.
 
@@ -1156,18 +1168,10 @@ WITH clock AS NOT MATERIALIZED (
         ORDER BY e.ts DESC LIMIT 1
     ) initial ON true
     LEFT JOIN LATERAL (
-        SELECT {ENERGY_VALUE} AS kwh FROM energy_monthly_samples e
-        WHERE NOT w.whole_day AND {ENERGY_FILTER}
-          AND e.ts BETWEEN w.hi - interval '10 minutes' AND w.hi
-        ORDER BY e.ts DESC LIMIT 1
+        SELECT * FROM ({energy_boundary_sql("w.hi")}) reading WHERE NOT w.whole_day
     ) ending ON true
     LEFT JOIN LATERAL (
-        -- Match the rollup's nearest-midnight convention.
-        SELECT {ENERGY_VALUE} AS kwh FROM energy_monthly_samples e
-        WHERE NOT w.whole_day AND {ENERGY_FILTER}
-          AND e.ts BETWEEN w.midnight - interval '10 minutes' AND w.midnight + interval '10 minutes'
-          AND (w.day <> w.month OR e.ts <= w.midnight)
-        ORDER BY abs(extract(epoch FROM e.ts - w.midnight)), e.ts DESC LIMIT 1
+        SELECT * FROM ({energy_boundary_sql("w.midnight")}) reading WHERE NOT w.whole_day
     ) anchor ON true
     LEFT JOIN LATERAL (
         SELECT min({ENERGY_VALUE}) AS lowest, max({ENERGY_VALUE}) AS highest,
@@ -1175,7 +1179,7 @@ WITH clock AS NOT MATERIALIZED (
         FROM (
             SELECT e.*, {ENERGY_VALUE} - lag({ENERGY_VALUE}) OVER (ORDER BY e.ts, {ENERGY_VALUE}) AS delta
             FROM energy_monthly_samples e WHERE NOT w.whole_day AND {ENERGY_FILTER}
-              AND e.ts BETWEEN w.midnight - interval '10 minutes' AND w.hi
+              AND e.ts BETWEEN w.midnight - interval '10 minutes' AND ending.ts
         ) e
     ) checks ON checks.monotonic
 ), validated AS (
@@ -1211,9 +1215,19 @@ SELECT CASE WHEN count(*) > 0 AND count(day_kwh) = count(*) THEN sum(day_kwh) EN
        CASE WHEN count(*) = 0 THEN 'Нет данных за период'
             WHEN count(day_kwh) < count(*) THEN 'Неполные данные: ' || (count(*) - count(day_kwh))::text || ' дн.'
             WHEN count(day_rub) < count(*) THEN 'Тариф не задан для части периода'
-            WHEN count(day_source) > 0 THEN 'Оценка · есть восстановленные показания'
+            WHEN count(day_source) > 0 THEN 'Оценка · часть данных восстановлена'
             ELSE 'Оценка по показаниям и тарифам' END AS quality
 FROM days"""
+
+
+def energy_bill_sql(start="$__timeFrom()", stop="$__timeTo()"):
+    return f"""WITH limits AS (
+    SELECT ({start})::timestamptz AS lo, least(({stop})::timestamptz, now()) AS hi
+), totals AS ({energy_period_summary_sql(energy_selected_days_sql(start, stop))})
+SELECT totals.*, first_reading.kwh AS meter_start, last_reading.kwh AS meter_end
+FROM totals CROSS JOIN limits b
+LEFT JOIN LATERAL ({energy_boundary_sql("b.lo")}) first_reading ON b.lo < b.hi
+LEFT JOIN LATERAL ({energy_boundary_sql("b.hi")}) last_reading ON b.lo < b.hi"""
 
 
 def energy_current_month_sql():
@@ -1578,10 +1592,10 @@ def energy():
        status AS consumption_quality,
        CASE WHEN kwh IS NULL THEN 'Нет данных'
             WHEN rate1 IS NULL OR rate2 IS NULL OR rate3 IS NULL THEN 'Тариф не задан'
-            WHEN status IN ('Неполные показания', 'Скачок счётчика') THEN 'Оценка · ' || status
+            WHEN status IN ('Неполные показания', 'Скачок счётчика') THEN '≈ ' || status
             ELSE 'Оценка' END AS cost_quality,
        CASE WHEN kwh IS NULL THEN 'Нет данных'
-            WHEN status IN ('Неполные показания', 'Скачок счётчика') THEN 'Ориентировочно · ' || status
+            WHEN status IN ('Неполные показания', 'Скачок счётчика') THEN '≈ ' || status
             WHEN remaining_kwh IS NULL THEN 'Третий диапазон' ELSE 'По показаниям' END AS threshold_quality,
        CASE WHEN rate1 IS NULL OR rate2 IS NULL OR rate3 IS NULL THEN 'Тариф не задан'
             WHEN tier IS NULL THEN 'Нет данных о расходе'
@@ -1890,15 +1904,17 @@ FROM tariffs WHERE $__timeFilter(since::timestamp AT TIME ZONE '{ENERGY_TIMEZONE
         if panel["gridPos"]["y"] >= 4:
             panel["gridPos"]["y"] += 4
     period_id = max(p["id"] for p in result["panels"]) + 1
-    for i, (title, field, unit) in enumerate((
-        ("Расход за выбранный период", "kwh", "suffix: кВт·ч"),
-        ("Стоимость за выбранный период", "rub", "suffix: ₽"),
-        ("Сверка за выбранный период", "quality", "string"),
+    for i, (title, field, unit, x, width) in enumerate((
+        ("Расход за период", "kwh", "suffix: кВт·ч", 8, 6),
+        ("Сумма за период", "rub", "suffix: ₽", 14, 6),
+        ("Сверка", "quality", "string", 20, 4),
+        ("На начало", "meter_start", "suffix: кВт·ч", 0, 4),
+        ("На конец", "meter_end", "suffix: кВт·ч", 4, 4),
     )):
-        panel = stat(title, i * 8, 4, 8, 4,
-                     energy_period_summary_sql() if i == 0 else None,
+        panel = stat(title, x, 4, width, 4,
+                     energy_bill_sql() if i == 0 else None,
                      unit=unit, decimals=2, graph_mode="none", text_mode="value",
-                     color_mode="none", no_value="Нет полного расчёта",
+                     color_mode="none", no_value="Нет данных",
                      reduce_fields="/^" + field + "$/",
                      description="Период задаётся календарём справа вверху, по МСК. "
                      "Стоимость — оценка без долгов, перерасчётов и платежей. "
@@ -1906,7 +1922,15 @@ FROM tariffs WHERE $__timeFilter(since::timestamp AT TIME ZONE '{ENERGY_TIMEZONE
                      "При пропусках полный итог не показывается. Для целого месяца выбирайте "
                      "от 00:00 первого числа до 00:00 первого числа следующего месяца.")
         panel["id"] = period_id + i
-        panel["options"]["text"] = {"valueSize": 34 if i < 2 else 18}
+        panel["options"]["text"] = {"valueSize": 16 if field == "quality" else 26}
+        if field in ("meter_start", "meter_end"):
+            panel["options"]["text"]["valueSize"] = 22
+            panel["description"] = (
+                "Накопительное показание на границе выбранного периода по МСК. "
+                "Берём последний замер до выбранного времени включительно, в полночь — ближайший, "
+                "на смене месяца — строго до полуночи. Допуск 10 минут. "
+                "Если конец периода в будущем, берём показание на текущий момент."
+            )
         if i:
             reuse_panel_query(panel, period_id)
         result["panels"].append(panel)

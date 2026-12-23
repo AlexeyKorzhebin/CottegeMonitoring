@@ -328,7 +328,7 @@ def test_summary_quality_is_visible_next_to_values():
     summary = panels['Расход за месяц']
     sql = summary['targets'][0]['rawSql']
     assert "'Тариф не задан'" in sql
-    assert "'Ориентировочно · ' || status" in sql
+    assert sql.count("'≈ ' || status") == 2
     for title, field in [('Расход за месяц', 'consumption_quality'),
                          ('Стоимость', 'cost_quality'),
                          ('До порога', 'threshold_quality'), ('Ставка', 'rate_quality')]:
@@ -410,3 +410,29 @@ def test_period_summary_never_presents_partial_sum_as_complete():
         sql = "SELECT coalesce(kwh::text,'missing'),coalesce(rub::text,'missing') FROM (" + g.energy_period_summary_sql(days) + ') q;'
         r = subprocess.run([*shlex.split(command), '-XqAt', '-v', 'ON_ERROR_STOP=1'], input=sql, text=True, capture_output=True, check=True)
         assert r.stdout.strip() == expected
+
+
+def test_meter_readings_use_bill_boundaries_and_reject_stale_samples():
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL for bill boundary fixture")
+    g = load_generator()
+    fixture = """
+    WITH energy_monthly_samples AS (
+        SELECT ts::timestamptz, 'house' AS house_id, '32/1/59' AS ga,
+               to_jsonb(kwh) AS value, 'knx.groupwrite' AS type
+        FROM (VALUES
+            ('2026-10-31 23:59+03', 100), ('2026-11-01 00:00+03', 101),
+            ('2026-11-01 11:59+03', 112), ('2026-11-01 12:01+03', 113),
+            ('2026-11-01 23:57+03', 124), ('2026-11-02 00:01+03', 125)
+        ) s(ts, kwh)
+    )
+    """
+    queries = []
+    for end in ("01 12:00", "01 14:00", "02 00:00"):
+        bill = g.energy_bill_sql("'2026-11-01 00:00+03'", f"'2026-11-{end}+03'")
+        queries.append(f"SELECT meter_start, meter_end, kwh FROM ({bill}) q")
+    result = subprocess.run([*shlex.split(command), "-XqAt", "-v", "ON_ERROR_STOP=1"],
+                            input=fixture + " UNION ALL ".join(queries) + ";",
+                            text=True, capture_output=True, check=True)
+    assert result.stdout.splitlines() == ["100|112|12", "100||", "100|125|25"]
