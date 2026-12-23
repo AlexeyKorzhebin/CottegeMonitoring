@@ -9,6 +9,7 @@ if (!frame?.length) return empty('Нет данных за этот период
 const fields = Object.fromEntries(frame.fields.map(f => [f.name, f.values]));
 const rows = Array.from({ length: frame.length }, (_, i) =>
   Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v[i]])));
+const range = rows[0].low_c + ' … ' + rows[0].high_c + ' °C';
 const nice = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 const fmt = (v, unit = ' кВт·ч') => v == null ? 'нет данных' : nice.format(v) + unit;
 const complete = d => d.fraction >= 0.99998;
@@ -29,7 +30,7 @@ function tip(d) {
   lines.push('При 23 °C ≈ ' + fmt(d.forecast));
   if (valid(d)) lines.push((d.day_kwh <= d.forecast ? 'Экономия ≈ ' : 'Сверх оценки ≈ ') + fmt(Math.abs(d.forecast - d.day_kwh)));
   if (d.excess) lines.push('Повышенный расход · проверьте прогрев');
-  if (d.outside != null && d.forecast == null) lines.push('Улица вне модели от −9 до +5 °C');
+  if (d.outside != null && d.forecast == null) lines.push('Температура вне диапазона ' + range);
   if (d.day_source) lines.push(d.day_source === 3 ? 'Скачок счётчика' : 'Восстановленный расход');
   return lines.join('<br>');
 }
@@ -55,7 +56,7 @@ const unavailable = rows.some(d=>d.forecast==null);
 const restored = rows.some(d=>d.day_source);
 const first = rows[0];
 const caption = rows.some(d=>d.day_kwh==null) ? 'Неполные показания счётчика'
-  : unavailable ? 'Есть дни без погоды или вне модели от −9 до +5 °C'
+  : unavailable ? 'Есть дни без погоды или вне диапазона ' + range
   : first.saved_rub==null ? 'Нет тарифа для части периода'
   : (first.saved>=0?'Экономия ':'Перерасход ') + fmt(Math.abs(first.saved)*100/first.normal_total,' %')
     + (restored?' · есть восстановленные данные или скачок счётчика':'');

@@ -1244,9 +1244,41 @@ LEFT JOIN LATERAL ({energy_boundary_sql("b.lo")}) first_reading ON b.lo < b.hi
 LEFT JOIN LATERAL ({energy_boundary_sql("b.hi")}) last_reading ON b.lo < b.hi"""
 
 
+def efficiency_query(name):
+    return Path(__file__).with_name(name).read_text(encoding="utf-8").strip()
+
+
+def efficiency_daily_sql(*, training=False):
+    # Recovered samples can be displayed, but never train on a recovered day.
+    archive = "" if training else """    UNION ALL
+    SELECT bucket_start, ga, value, NULL
+    FROM lm_trend_archive_samples
+    WHERE house_id = 'house' AND ga = '32/5/1' AND resolution_seconds = 1800
+      AND bucket_end > $__timeFrom() AND bucket_start < $__timeTo()"""
+    return (efficiency_query("efficiency_days.sql").replace("__DAYS__", energy_selected_days_sql(efficiency=True))
+            .replace("__ARCHIVE__", archive))
+
+
+def efficiency_install_sql():
+    training = (efficiency_query("efficiency_train.sql").replace("__DAILY__", efficiency_daily_sql(training=True))
+                .replace("$__timeFrom()", "from_at").replace("$__timeTo()", "to_at"))
+    return efficiency_query("efficiency_model.sql").replace("__TRAIN__", training)
+
+
+def floor_energy_sql():
+    # The active LM script defines pow in watts and ctrl on 1/4/N.
+    lua = Path(__file__).resolve().parents[3] / "docs/superpowers/plans/manage_warm_floor.lua"
+    entries = re.findall(r"^table\.insert\(floors,.*?ctrl='(1/4/\d+)',\s*pow=(\d+),",
+                         lua.read_text(encoding="utf-8"), re.MULTILINE)
+    zones = {relay.replace("1/5/", "1/4/"): name for name, _, relay in HEAT_ZONES}
+    if len(entries) != len(zones) or set(dict(entries)) != set(zones):
+        raise ValueError("Check LM floor powers and HEAT_ZONES before publishing")
+    values = ",\n".join(f"    ('{ga}', '{zones[ga]}', {watts})" for ga, watts in entries)
+    return efficiency_query("efficiency_zones.sql").replace("__ZONES__", values)
+
+
 def efficiency_sql():
-    template = Path(__file__).with_name("efficiency.sql").read_text(encoding="utf-8")
-    return (template.replace("__DAYS__", energy_selected_days_sql(efficiency=True))
+    return (efficiency_query("efficiency.sql").replace("__DAILY__", efficiency_daily_sql())
             .replace("__AFTER__", energy_charge_sql("after_estimate"))
             .replace("__BEFORE__", energy_charge_sql("(after_estimate - forecast)")))
 
@@ -1655,8 +1687,8 @@ def efficiency():
                      reduce_fields=f"/^{field}$/", no_value="Нет данных",
                      color_mode="value" if i >= 2 else "none", graph_mode="none", text_mode="value",
                      description="Период задаёт верхний календарь (МСК). Факт по счётчику. "
-                     "Оценка при 23 °C по 26 обычным дням ноября и декабря 2026 года, "
-                     "при средней уличной температуре от −9 до +5 °C. Частичные дни учтены пропорционально времени. "
+                     "Оценка при 23 °C по последней проверенной модели за обычные дни отопления. "
+                     "Диапазон температур указан внизу. Частичные дни учтены пропорционально времени. "
                      "Экономия — разность оценки и факта по всему дому. Минус означает перерасход. "
                      "Для каждого месяца учитываются уже потраченные кВт·ч и ступени тарифа.")
         panel["options"]["text"] = {"valueSize": 30}
@@ -1687,6 +1719,32 @@ def efficiency():
             reuse_panel_query(panel, 1)
         panel["options"] = {"renderer": "svg", "editorMode": "code", "getOption": js}
         panels.append(panel)
+    zones = table("Тёплые полы · по командам за выбранный период", 0, 22, 16, 15, floor_energy_sql(),
+                  description="Мощности из скрипта LogicMachine × время команды на нагрев. "
+                  "Учитываются команды и снимки их состояния. После 5 минут без данных время считается неизвестным. "
+                  "Учтены только известные интервалы. Сумма при пропусках не равна общему расходу отопления.",
+                  field_config={"defaults": {"noValue": "—", "custom": {"align": "right", "minWidth": 100}},
+                                "overrides": [
+                      {"matcher": {"id": "byName", "options": "Зона"},
+                       "properties": [{"id": "custom.align", "value": "left"}]},
+                      {"matcher": {"id": "byName", "options": "Вт"},
+                       "properties": [{"id": "custom.width", "value": 65}]},
+                      {"matcher": {"id": "byName", "options": "Покрытие"},
+                       "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1},
+                                      {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                                      {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                                          {"color": "red", "value": None}, {"color": "orange", "value": 75},
+                                          {"color": "green", "value": 98}]}}]},
+                  ]})
+    zones["options"] = {"showHeader": True, "cellHeight": "sm"}
+    panels.append(zones)
+    model = table("Как рассчитана норма при 23 °C", 16, 22, 8, 15, efficiency_query("efficiency_info.sql"),
+                  description="Линейная регрессия по закрытым суткам за последние 120 дней. "
+                  "Ошибка — среднее абсолютное отклонение при исключении каждого дня по очереди. "
+                  "Весь календарный период сравнивается с одной последней проверенной моделью.",
+                  field_config={"defaults": {"custom": {"align": "left", "wrapText": True}}})
+    model["options"] = {"showHeader": False, "cellHeight": "sm"}
+    panels.append(model)
     result = dashboard("Cottage — Энергоэффективность", "cottage-efficiency", panels,
                        ["cottage", "energy", "climate"], refresh="15m")
     result["timezone"] = ENERGY_TIMEZONE

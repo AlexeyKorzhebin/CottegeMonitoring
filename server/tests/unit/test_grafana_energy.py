@@ -442,7 +442,7 @@ def test_efficiency_shares_the_meter_and_prices_the_difference_across_tiers():
     g = load_generator()
     board = g.efficiency()
     assert board["timezone"] == "Europe/Moscow" and board["time"]["from"] == "now-29d/d"
-    for panel in board["panels"][1:-1]:
+    for panel in board["panels"][1:6]:
         assert panel["targets"][0]["panelId"] == board["panels"][0]["id"]
     command = os.getenv("GRAFANA_TEST_PSQL")
     if not command:
@@ -455,6 +455,8 @@ def test_efficiency_shares_the_meter_and_prices_the_difference_across_tiers():
                date '2026-11-01' AS month, 3890::numeric AS prior_kwh
     """).replace("$__timeFrom()", "timestamptz '2026-11-05 00:00+03'").replace(
         "$__timeTo()", "timestamptz '2026-11-06 00:00+03'")
+    query = query.replace("public.energy_efficiency_models", """(SELECT 75.706::float8 AS intercept,
+        -3.85::float8 AS slope,-9 AS low_c,5 AS high_c,26 AS samples,5 AS mae,date '2026-12-22' AS trained_on) seed""")
     sql = ""
     for temp in (0, 12):
         sql += f"""
@@ -472,3 +474,41 @@ def test_efficiency_shares_the_meter_and_prices_the_difference_across_tiers():
     result = subprocess.run([*shlex.split(command), "-XqAt", "-v", "ON_ERROR_STOP=1"],
                             input=sql, text=True, capture_output=True, check=True)
     assert result.stdout.splitlines() == ["20|55.71|447.88|", "20|||"]
+
+
+def test_efficiency_training_and_floor_coverage():
+    g = load_generator()
+    zones = g.floor_energy_sql()
+    assert "('1/4/5', 'Гостиная 1', 2200)" in zones and "('1/4/6', 'Гостиная 2', 200)" in zones
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL for efficiency fixtures")
+    zones = zones.replace("public.energy_floor_samples", "samples").replace(
+        "$__timeFrom()", "timestamptz '2026-12-01 00:00+03'").replace(
+        "$__timeTo()", "timestamptz '2026-12-01 00:10+03'")
+    sql = f"""
+        WITH events AS (
+            SELECT 'house' AS house_id,'knx.groupwrite' AS type,'1/4/5' AS ga,
+                   timestamptz '2026-11-30 23:59+03' AS ts,'true'::jsonb AS value
+        ), samples AS (
+            SELECT '1/4/5' AS ga, timestamptz '2026-12-01 00:08+03' AS ts, false AS active
+        )
+        SELECT "Учтено, кВт·ч", "Покрытие" FROM ({zones}) z
+        WHERE "Зона" IN ('Гостиная 1','Гостиная 2') ORDER BY "Зона";
+    """
+    for n in (19, 20):
+        train = g.efficiency_query("efficiency_train.sql").replace("__DAILY__", f"""
+            WITH events AS (
+                SELECT NULL::timestamptz AS ts, NULL::text AS ga, NULL::jsonb AS value,
+                       NULL::text AS house_id, NULL::text AS type WHERE false
+            ), daily AS (
+                SELECT date '2026-11-01'+i AS day, i-10 AS outside, 75-4*(i-10) AS day_kwh,
+                       NULL::int AS day_source, 1 AS fraction, 23 AS inside, 1 AS room_swing
+                FROM generate_series(0,{n-1}) i
+                UNION ALL SELECT date '2026-12-01', -5, 45, NULL, 1, 11, 1
+                UNION ALL SELECT date '2026-12-02', -5, 150, NULL, 1, 22, 9
+            )""").replace("from_at", "now()-interval '1 year'").replace("to_at", "now()")
+        sql += f"SELECT count(*), max(round(a)), max(round(b)) FROM ({train}) t;"
+    result = subprocess.run([*shlex.split(command), "-XqAt", "-v", "ON_ERROR_STOP=1"],
+                            input=sql, text=True, capture_output=True, check=True)
+    assert result.stdout.splitlines() == ["0.15|60.0", "|0.0", "0||", "1|75|-4"]

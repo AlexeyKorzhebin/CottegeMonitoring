@@ -29,6 +29,8 @@ scp "$ROOT"/dashboards/cottage_*.json \
   "$ROOT"/icons/light-off.svg \
   elion:/tmp/cottage-grafana-dashboards/
 
+bash "$ROOT/deploy_efficiency.sh"
+
 echo "== remote install =="
 ssh elion 'bash -s' <<'REMOTE'
 set -euo pipefail
