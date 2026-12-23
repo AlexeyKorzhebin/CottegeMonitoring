@@ -55,6 +55,13 @@
       "targetBlank": false
     },
     {
+      "title": "Экономика",
+      "type": "link",
+      "url": "/grafana/d/cottage-efficiency/",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
       "title": "Climate",
       "type": "link",
       "url": "/grafana/d/cottage-climate/",

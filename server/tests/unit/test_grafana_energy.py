@@ -436,3 +436,39 @@ def test_meter_readings_use_bill_boundaries_and_reject_stale_samples():
                             input=fixture + " UNION ALL ".join(queries) + ";",
                             text=True, capture_output=True, check=True)
     assert result.stdout.splitlines() == ["100|112|12", "100||", "100|125|25"]
+
+
+def test_efficiency_shares_the_meter_and_prices_the_difference_across_tiers():
+    g = load_generator()
+    board = g.efficiency()
+    assert board["timezone"] == "Europe/Moscow" and board["time"]["from"] == "now-29d/d"
+    for panel in board["panels"][1:-1]:
+        assert panel["targets"][0]["panelId"] == board["panels"][0]["id"]
+    command = os.getenv("GRAFANA_TEST_PSQL")
+    if not command:
+        pytest.skip("Set GRAFANA_TEST_PSQL for efficiency fixture")
+    # 10 kWh left in tier 1. Actual and normal consumption both cross into tier 2.
+    query = g.efficiency_sql().replace(g.energy_selected_days_sql(efficiency=True), """
+        SELECT date '2026-11-05' AS day, 20::numeric AS day_kwh, 155::numeric AS day_rub,
+               NULL::int AS day_source, $__timeFrom() AS lo, $__timeTo() AS hi,
+               7.46 AS rate1, 8.04 AS rate2, 10.86 AS rate3,
+               date '2026-11-01' AS month, 3890::numeric AS prior_kwh
+    """).replace("$__timeFrom()", "timestamptz '2026-11-05 00:00+03'").replace(
+        "$__timeTo()", "timestamptz '2026-11-06 00:00+03'")
+    sql = ""
+    for temp in (0, 12):
+        sql += f"""
+        WITH events AS (
+            SELECT ts, 'house' AS house_id, 'knx.groupwrite' AS type, '32/5/1' AS ga,
+                   to_jsonb({temp}) AS value
+            FROM generate_series(timestamptz '2026-11-05 00:00+03',
+                                 timestamptz '2026-11-05 23:00+03',interval '1 hour') ts
+        ), lm_trend_archive_samples AS (
+            SELECT ts AS bucket_start, ts AS bucket_end, ga, house_id, 0 AS resolution_seconds,
+                   0::float8 AS value FROM events WHERE false
+        )
+        SELECT actual_total,round(saved,2),round(saved_rub,2),heat FROM ({query}) result;
+        """
+    result = subprocess.run([*shlex.split(command), "-XqAt", "-v", "ON_ERROR_STOP=1"],
+                            input=sql, text=True, capture_output=True, check=True)
+    assert result.stdout.splitlines() == ["20|55.71|447.88|", "20|||"]

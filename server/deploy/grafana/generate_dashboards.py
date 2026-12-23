@@ -151,6 +151,13 @@ DASH_LINKS = [
         "targetBlank": False,
     },
     {
+        "title": "Экономика",
+        "type": "link",
+        "url": "/grafana/d/cottage-efficiency/",
+        "keepTime": True,
+        "targetBlank": False,
+    },
+    {
         "title": "Climate",
         "type": "link",
         "url": "/grafana/d/cottage-climate/",
@@ -838,9 +845,13 @@ def dashboard(title: str, uid: str, panels: list, tags: list[str], refresh="30s"
         "annotations": {"list": []},
         "links": [
             {**link, "keepTime": False}
-            if uid in {"cottage-overview", "cottage-energy"} and link["title"] == "Electricity"
+            if (uid in {"cottage-overview", "cottage-energy"} and link["title"] == "Electricity")
+            or (uid in {"cottage-overview", "cottage-climate"} and link["title"] == "Экономика")
             else link
             for link in DASH_LINKS
+            if link["title"] != "Экономика" or uid in {
+                "cottage-overview", "cottage-energy", "cottage-climate", "cottage-efficiency"
+            }
         ],
         "panels": panels,
     }
@@ -1117,7 +1128,7 @@ def energy_boundary_sql(at):
         ORDER BY abs(extract(epoch FROM e.ts - {at})), e.ts, {ENERGY_VALUE} DESC LIMIT 1"""
 
 
-def energy_selected_days_sql(start="$__timeFrom()", stop="$__timeTo()"):
+def energy_selected_days_sql(start="$__timeFrom()", stop="$__timeTo()", *, efficiency=False):
     """Keep canonical daily charges; measure only clipped boundary days anew.
 
     Partial days require counter anchors near each boundary and a trustworthy
@@ -1126,6 +1137,9 @@ def energy_selected_days_sql(start="$__timeFrom()", stop="$__timeTo()"):
     """
     zone = ENERGY_TIMEZONE
     rollup = energy_rollup_sql(start, stop, source="energy_monthly_samples", include_cumulative=True)
+    extra = "" if not efficiency else """,
+       lo, hi, rate1, rate2, rate3, month,
+       CASE WHEN whole_day THEN cumulative_kwh - day_kwh ELSE selected_start_kwh END AS prior_kwh"""
     tiers = ",\n       ".join(
         f"CASE WHEN whole_day THEN day_tier{tier}_rub WHEN selected_start_kwh >= 0 THEN "
         f"(({after}) - ({before})) * rate{tier} END AS day_tier{tier}_rub"
@@ -1201,7 +1215,7 @@ SELECT day,
            ({energy_charge_sql("selected_end_kwh")}) - ({energy_charge_sql("selected_start_kwh")})
        END AS day_rub,
        {tiers},
-       CASE WHEN whole_day THEN day_source END AS day_source
+       CASE WHEN whole_day THEN day_source END AS day_source{extra}
 FROM measured ORDER BY day
 """.strip()
 
@@ -1228,6 +1242,13 @@ SELECT totals.*, first_reading.kwh AS meter_start, last_reading.kwh AS meter_end
 FROM totals CROSS JOIN limits b
 LEFT JOIN LATERAL ({energy_boundary_sql("b.lo")}) first_reading ON b.lo < b.hi
 LEFT JOIN LATERAL ({energy_boundary_sql("b.hi")}) last_reading ON b.lo < b.hi"""
+
+
+def efficiency_sql():
+    template = Path(__file__).with_name("efficiency.sql").read_text(encoding="utf-8")
+    return (template.replace("__DAYS__", energy_selected_days_sql(efficiency=True))
+            .replace("__AFTER__", energy_charge_sql("after_estimate"))
+            .replace("__BEFORE__", energy_charge_sql("(after_estimate - forecast)")))
 
 
 def energy_current_month_sql():
@@ -1583,6 +1604,97 @@ def calendar_chart(title, y, sql, description):
     return panel
 
 
+def energy_timepicker():
+    # Use the native picker, including in single-panel view. The rounded
+    # presets include today; the rolling presets below keep their usual span.
+    return {"quick_ranges": [
+        {"display": label, "from": start, "to": stop}
+        for label, start, stop in (
+            ("1 час", "now-1h", "now"), ("6 часов", "now-6h", "now"),
+            ("24 часа", "now-24h", "now"), ("7 дней", "now-6d/d", "now"),
+            ("Последние 30 дней", "now-29d/d", "now"), ("Этот месяц", "now/M", "now"),
+            ("12 месяцев", "now-11M/M", "now"),
+            ("5 минут", "now-5m", "now"), ("15 минут", "now-15m", "now"),
+            ("30 минут", "now-30m", "now"), ("3 часа", "now-3h", "now"),
+            ("12 часов", "now-12h", "now"), ("48 часов", "now-2d", "now"),
+            ("Последние 7 × 24 часа", "now-7d", "now"),
+            ("Последние 30 × 24 часа", "now-30d", "now"),
+            ("90 дней", "now-90d", "now"), ("6 месяцев", "now-6M", "now"),
+            ("Последний год", "now-1y", "now"), ("2 года", "now-2y", "now"),
+            ("5 лет", "now-5y", "now"),
+            ("Вчера", "now-1d/d", "now-1d/d"), ("Позавчера", "now-2d/d", "now-2d/d"),
+            ("Этот день неделю назад", "now-7d/d", "now-7d/d"),
+            ("Прошлая неделя", "now-1w/w", "now-1w/w"),
+            ("Прошлый месяц", "now-1M/M", "now-1M/M"),
+            ("Прошлый год", "now-1y/y", "now-1y/y"),
+            ("Прошлый финансовый квартал", "now-1Q/fQ", "now-1Q/fQ"),
+            ("Прошлый финансовый год", "now-1y/fy", "now-1y/fy"),
+            ("Сегодня до текущего момента", "now/d", "now"), ("Сегодня целиком", "now/d", "now/d"),
+            ("С начала недели", "now/w", "now"), ("Эта неделя целиком", "now/w", "now/w"),
+            ("Этот месяц целиком", "now/M", "now/M"),
+            ("С начала года", "now/y", "now"), ("Этот год целиком", "now/y", "now/y"),
+            ("С начала финансового квартала", "now/fQ", "now"),
+            ("Финансовый квартал целиком", "now/fQ", "now/fQ"),
+            ("С начала финансового года", "now/fy", "now"),
+            ("Финансовый год целиком", "now/fy", "now/fy"),
+        )
+    ]}
+
+
+def efficiency():
+    """One frame for all panels. Keep live technical data on Electricity and Climate."""
+    panels = []
+    for i, (title, field, unit) in enumerate((
+        ("Расход за период", "actual_total", "кВт·ч"),
+        ("Оценка при 23 °C", "normal_total", "кВт·ч"),
+        ("Экономия энергии", "saved", "кВт·ч"),
+        ("Экономия в рублях", "saved_rub", "₽"),
+    )):
+        panel = stat(title, i*6, 0, 6, 4, efficiency_sql() if not i else None,
+                     unit="suffix: " + unit, decimals=1 if i < 3 else 2,
+                     reduce_fields=f"/^{field}$/", no_value="Нет данных",
+                     color_mode="value" if i >= 2 else "none", graph_mode="none", text_mode="value",
+                     description="Период задаёт верхний календарь (МСК). Факт по счётчику. "
+                     "Оценка при 23 °C по 26 обычным дням ноября и декабря 2026 года, "
+                     "при средней уличной температуре от −9 до +5 °C. Частичные дни учтены пропорционально времени. "
+                     "Экономия — разность оценки и факта по всему дому. Минус означает перерасход. "
+                     "Для каждого месяца учитываются уже потраченные кВт·ч и ступени тарифа.")
+        panel["options"]["text"] = {"valueSize": 30}
+        if i >= 2:
+            panel["fieldConfig"]["defaults"]["thresholds"] = {"mode": "absolute", "steps": [
+                {"color": "orange", "value": None}, {"color": "green", "value": 0}]}
+        if i:
+            reuse_panel_query(panel, 1)
+        panels.append(panel)
+    code = Path(__file__).with_name("efficiency.js").read_text(encoding="utf-8")
+    for mode, title, x, y, width, description in (
+        ("comparison", "Расход дома и оценка при той же погоде", 0, 4, 24,
+         "Столбец — расход всего дома. Тёплые полы оценены по мощности зон контроллера, остаток включает другие приборы и погрешность. "
+         "При покрытии ниже 98% или оценке выше показания счётчика разбивка скрыта. Пунктир — расход при 23 °C. "
+         "Коралловая точка — превышение более чем на 15% и 15 кВт·ч за полные сутки, в том числе при прогреве."),
+        ("scatter", "Расход и разница температур дома и улицы", 0, 13, 12,
+         "Точка — полные сутки. По горизонтали разность температуры внутри и снаружи. "
+         "Цвет обозначает среднюю температуру восьми комнат. Корреляция Пирсона по выбранным дням включает остывание и прогрев."),
+        ("return", "Когда включить отопление к приезду", 12, 13, 12,
+         "Расчёт от 11 °C по фактическому прогреву 11–12 декабря 2026. Только подсказка, отопление не переключается."),
+    ):
+        panel = panel_common(title, "volkovlabs-echarts-panel", x, y, width, 9, description=description)
+        if mode == "return":
+            js = Path(__file__).with_name("energy_return.js").read_text(encoding="utf-8")
+            panel["targets"] = [sql_target("A", "SELECT 1 AS planner", fmt="table")]
+        else:
+            js = f"const mode = '{mode}';\n" + code
+            reuse_panel_query(panel, 1)
+        panel["options"] = {"renderer": "svg", "editorMode": "code", "getOption": js}
+        panels.append(panel)
+    result = dashboard("Cottage — Энергоэффективность", "cottage-efficiency", panels,
+                       ["cottage", "energy", "climate"], refresh="15m")
+    result["timezone"] = ENERGY_TIMEZONE
+    result["time"] = {"from": "now-29d/d", "to": "now"}
+    result["timepicker"] = energy_timepicker()
+    return result
+
+
 def energy():
     global _PANEL_ID
     _PANEL_ID = 0
@@ -1853,40 +1965,7 @@ FROM current_state cs WHERE cs.house_id = 'house' AND {CS_JOIN} = '{ga}'""",
         "query": "rolling12", "current": {"text": "rolling12", "value": "rolling12"},
         "options": [], "skipUrlSync": False,
     }]}
-    # Use the native picker, including in single-panel view. The rounded
-    # presets include today; the rolling presets below keep their usual span.
-    result["timepicker"] = {"quick_ranges": [
-        {"display": label, "from": start, "to": stop}
-        for label, start, stop in (
-            ("1 час", "now-1h", "now"), ("6 часов", "now-6h", "now"),
-            ("24 часа", "now-24h", "now"), ("7 дней", "now-6d/d", "now"),
-            ("Последние 30 дней", "now-29d/d", "now"), ("Этот месяц", "now/M", "now"),
-            ("12 месяцев", "now-11M/M", "now"),
-            ("5 минут", "now-5m", "now"), ("15 минут", "now-15m", "now"),
-            ("30 минут", "now-30m", "now"), ("3 часа", "now-3h", "now"),
-            ("12 часов", "now-12h", "now"), ("48 часов", "now-2d", "now"),
-            ("Последние 7 × 24 часа", "now-7d", "now"),
-            ("Последние 30 × 24 часа", "now-30d", "now"),
-            ("90 дней", "now-90d", "now"), ("6 месяцев", "now-6M", "now"),
-            ("Последний год", "now-1y", "now"), ("2 года", "now-2y", "now"),
-            ("5 лет", "now-5y", "now"),
-            ("Вчера", "now-1d/d", "now-1d/d"), ("Позавчера", "now-2d/d", "now-2d/d"),
-            ("Этот день неделю назад", "now-7d/d", "now-7d/d"),
-            ("Прошлая неделя", "now-1w/w", "now-1w/w"),
-            ("Прошлый месяц", "now-1M/M", "now-1M/M"),
-            ("Прошлый год", "now-1y/y", "now-1y/y"),
-            ("Прошлый финансовый квартал", "now-1Q/fQ", "now-1Q/fQ"),
-            ("Прошлый финансовый год", "now-1y/fy", "now-1y/fy"),
-            ("Сегодня до текущего момента", "now/d", "now"), ("Сегодня целиком", "now/d", "now/d"),
-            ("С начала недели", "now/w", "now"), ("Эта неделя целиком", "now/w", "now/w"),
-            ("Этот месяц целиком", "now/M", "now/M"),
-            ("С начала года", "now/y", "now"), ("Этот год целиком", "now/y", "now/y"),
-            ("С начала финансового квартала", "now/fQ", "now"),
-            ("Финансовый квартал целиком", "now/fQ", "now/fQ"),
-            ("С начала финансового года", "now/fy", "now"),
-            ("Финансовый год целиком", "now/fy", "now/fy"),
-        )
-    ]}
+    result["timepicker"] = energy_timepicker()
     result["annotations"]["list"].append({
         "name": "Изменение сельского тарифа", "hide": True,
         "enable": True, "iconColor": "orange",
@@ -3555,6 +3634,7 @@ def main() -> None:
     for name, fn in [
         ("cottage_overview.json", overview),
         ("cottage_energy.json", energy),
+        ("cottage_efficiency.json", efficiency),
         ("cottage_climate.json", climate),
         ("cottage_lights.json", lights),
         ("cottage_batteries.json", batteries),

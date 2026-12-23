@@ -1,0 +1,615 @@
+{
+  "id": null,
+  "uid": "cottage-efficiency",
+  "title": "Cottage — Энергоэффективность",
+  "tags": [
+    "cottage",
+    "energy",
+    "climate"
+  ],
+  "timezone": "Europe/Moscow",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "15m",
+  "time": {
+    "from": "now-29d/d",
+    "to": "now"
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "Overview",
+      "type": "link",
+      "url": "/grafana/d/cottage-overview/",
+      "icon": "home",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "title": "Electricity",
+      "type": "link",
+      "url": "/grafana/d/cottage-energy/",
+      "icon": "bolt",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "title": "Экономика",
+      "type": "link",
+      "url": "/grafana/d/cottage-efficiency/",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "title": "Climate",
+      "type": "link",
+      "url": "/grafana/d/cottage-climate/",
+      "icon": "cloud",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "title": "Lights",
+      "type": "link",
+      "url": "/grafana/d/cottage-lights/",
+      "icon": "circle",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "title": "Batteries",
+      "type": "link",
+      "url": "/grafana/d/cottage-batteries/",
+      "icon": "battery",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "title": "LM Load",
+      "type": "link",
+      "url": "/grafana/d/cottage-lm-load/",
+      "icon": "heart-rate",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "title": "AI-SRV",
+      "type": "link",
+      "url": "/grafana/d/cottage-ai-srv/",
+      "icon": "monitor",
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "title": "Все Cottage",
+      "type": "dashboards",
+      "tags": [
+        "cottage"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Расход за период",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "-- One row per visible Moscow day. The same meter windows and monthly tariff\n-- position are used by Electricity, including when a boundary clips a day.\nWITH days AS MATERIALIZED (\nWITH clock AS NOT MATERIALIZED (\n    SELECT ($__timeFrom())::timestamptz AS start_at,\n           LEAST(($__timeTo())::timestamptz, now()) AS stop_at\n), rollup AS (\nWITH requested AS (\n    SELECT date_trunc('month', ($__timeFrom())::timestamptz AT TIME ZONE 'Europe/Moscow') AS first_month,\n           date_trunc('month', (($__timeTo())::timestamptz - interval '1 microsecond')\n                     AT TIME ZONE 'Europe/Moscow') + interval '1 month' AS after_month,\n           now() AT TIME ZONE 'Europe/Moscow' AS current_local\n), bounds AS NOT MATERIALIZED (\n    SELECT first_month, LEAST(after_month, current_local) AS end_local, current_local\n    FROM requested\n), tariffs(since, until, rate1, rate2, rate3) AS (\n    VALUES (date '2026-01-01', date '2026-10-01', 6.29, 6.67, 6.77),\n    (date '2026-10-01', date '2027-01-01', 7.46, 8.04, 10.86)\n),\nsamples AS (\n    SELECT e.ts AT TIME ZONE 'Europe/Moscow' AS local_ts, (e.value #>> '{}')::numeric AS reading\n    FROM energy_monthly_samples e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow') - interval '2 hours'\n      AND e.ts < (b.end_local AT TIME ZONE 'Europe/Moscow')\n), pairs AS (\n    SELECT local_ts, reading, lag(reading) OVER w AS previous,\n           lag(local_ts) OVER w AS previous_ts\n    FROM samples WINDOW w AS (ORDER BY local_ts, reading)\n), deltas AS (\n    SELECT *, local_ts::date AS day, date_trunc('month', local_ts)::date AS month,\n           local_ts - previous_ts > interval '2 hours' AS gap\n    FROM pairs\n), raw_days AS (\n    SELECT d.day, d.month, min(local_ts) AS first_sample, max(local_ts) AS last_sample,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap OR date_trunc('month', previous_ts)::date = d.month\n           ) AS raw_kwh,\n           sum(reading - previous) FILTER (\n               WHERE NOT gap AND reading >= previous AND previous_ts::date < d.day\n                 AND date_trunc('month', previous_ts)::date = d.month\n                 AND local_ts - d.day::timestamp < d.day::timestamp - previous_ts\n           ) AS before_midnight,\n           max(greatest(reading, previous)) - min(least(reading, previous)) AS reading_span,\n           bool_or(reading < previous) AS correction\n    FROM deltas d CROSS JOIN bounds b\n    WHERE d.local_ts >= b.first_month\n    GROUP BY d.day, d.month\n), day_totals AS (\n    SELECT d.*, raw_kwh - coalesce(before_midnight, 0)\n              + coalesce(lead(before_midnight) OVER (PARTITION BY month ORDER BY day), 0) AS kwh\n    FROM raw_days d\n), midnight_gaps AS (\n    SELECT day, month, previous_ts, reading, previous FROM deltas\n    WHERE gap AND day <> previous_ts::date\n), uncertain_days AS (\n    SELECT touched.day, count(*) AS gaps, bool_or(d.month <> date_trunc('month', d.previous_ts)::date) AS crosses_month\n    FROM midnight_gaps d\n    CROSS JOIN LATERAL unnest(ARRAY[d.day, d.previous_ts::date]) AS touched(day)\n    GROUP BY touched.day\n), reported_days AS (\n    -- LogicMachine publishes the completed day near midnight. Later repeats\n    -- (e.g. a reconnect) do not identify a new completed day.\n    SELECT (e.ts AT TIME ZONE 'Europe/Moscow')::date - 1 AS day, min((e.value #>> '{}')::numeric) AS kwh\n    FROM energy_monthly_samples e CROSS JOIN bounds b\n    WHERE e.house_id = 'house' AND e.ga = '32/1/58' AND e.type = 'knx.groupwrite' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n      AND e.ts >= (b.first_month AT TIME ZONE 'Europe/Moscow')\n      AND e.ts < LEAST((b.end_local + interval '15 minutes') AT TIME ZONE 'Europe/Moscow', now())\n      AND (e.ts AT TIME ZONE 'Europe/Moscow')::time < time '00:15'\n    GROUP BY 1 HAVING min((e.value #>> '{}')::numeric) = max((e.value #>> '{}')::numeric)\n), split_gaps AS (\n    -- Raw deltas currently book the entire gap to its later day. Only move\n    -- the part corroborated by a completed daily report and both outer ends.\n    SELECT l.day AS left_day, r.day AS right_day, x.transfer, lr.kwh IS NOT NULL AS reported_left\n    FROM midnight_gaps g\n    JOIN day_totals l ON l.day = g.previous_ts::date\n    JOIN day_totals r ON r.day = g.day\n    JOIN uncertain_days ul ON ul.day = l.day AND ul.gaps = 1\n    JOIN uncertain_days ur ON ur.day = r.day AND ur.gaps = 1\n    LEFT JOIN reported_days lr ON lr.day = l.day\n    LEFT JOIN reported_days rr ON rr.day = r.day\n    CROSS JOIN LATERAL (SELECT coalesce(lr.kwh - l.kwh, r.kwh - rr.kwh) AS transfer) x\n    WHERE r.day = l.day + 1 AND l.month = r.month\n      AND l.first_sample <= l.day + interval '2 hours'\n      AND r.last_sample >= r.day + interval '1 day' - interval '2 hours'\n      AND NOT l.correction AND NOT r.correction\n      AND x.transfer BETWEEN 0 AND g.reading - g.previous\n      AND (lr.kwh IS NULL OR rr.kwh IS NULL OR lr.kwh + rr.kwh = l.kwh + r.kwh)\n), adjustments AS (\n    SELECT side.day, max(side.transfer) AS transfer, max(side.end_shift) AS end_shift,\n           max(side.source) AS source\n    FROM split_gaps\n    CROSS JOIN LATERAL (VALUES\n        (left_day, transfer, transfer, CASE WHEN reported_left THEN 2 ELSE 1 END),\n        (right_day, -transfer, 0, CASE WHEN reported_left THEN 1 ELSE 2 END)\n    ) AS side(day, transfer, end_shift, source)\n    GROUP BY side.day HAVING count(*) = 1\n), calendar AS (\n    SELECT series::date AS day, date_trunc('month', series)::date AS month,\n           b.current_local\n    FROM bounds b CROSS JOIN LATERAL generate_series(\n        b.first_month, date_trunc('day', b.end_local - interval '1 microsecond'),\n        interval '1 day'\n    ) AS series\n), totals AS (\n    SELECT c.*, d.kwh, d.raw_kwh, d.reading_span,\n           d.first_sample, d.last_sample, d.correction,\n           u.day IS NOT NULL AS uncertain,\n           sum(d.kwh) OVER chronological AS raw_cumulative,\n           sum(d.kwh) OVER by_month AS net_month_kwh,\n           min(d.first_sample) OVER by_month AS first_month_sample,\n           max(d.last_sample) OVER by_month AS last_month_sample,\n           bool_or(d.correction) OVER by_month AS month_correction,\n           bool_or(u.crosses_month) OVER by_month AS month_gap\n    FROM calendar c LEFT JOIN day_totals d USING (day, month)\n    LEFT JOIN uncertain_days u ON u.day = c.day\n    WINDOW by_month AS (PARTITION BY c.month),\n           chronological AS (PARTITION BY c.month ORDER BY c.day ROWS UNBOUNDED PRECEDING)\n), quality AS (\n    SELECT t.*, a.source, raw_cumulative + coalesce(a.end_shift, 0) AS cumulative_kwh,\n           CASE WHEN net_month_kwh >= 0 THEN net_month_kwh END AS month_kwh,\n           CASE WHEN a.source IS NOT NULL THEN kwh + a.transfer\n                WHEN NOT uncertain AND (NOT correction OR raw_kwh = reading_span) AND kwh >= 0\n                     AND first_sample <= day + interval '2 hours'\n                     AND last_sample >= LEAST(day + interval '1 day', current_local) - interval '2 hours'\n                THEN kwh END AS day_kwh\n    FROM totals t LEFT JOIN adjustments a USING (day)\n)\nSELECT day, month, day_kwh, month_kwh, rate1, rate2, rate3, cumulative_kwh,\n       coalesce(source, CASE WHEN correction AND day_kwh IS NOT NULL THEN 3 END) AS day_source,\n       CASE WHEN day_kwh IS NOT NULL THEN\n           (CASE WHEN cumulative_kwh >= 0 THEN LEAST(cumulative_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - 6000, 0) * rate3 END) - (CASE WHEN cumulative_kwh - day_kwh >= 0 THEN LEAST(cumulative_kwh - day_kwh, 3900) * rate1 + GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0) * rate2 + GREATEST(cumulative_kwh - day_kwh - 6000, 0) * rate3 END)\n       END AS day_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((LEAST(cumulative_kwh, 3900)) - (LEAST(cumulative_kwh - day_kwh, 3900))) * rate1 END AS day_tier1_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(LEAST(cumulative_kwh, 6000) - 3900, 0)) - (GREATEST(LEAST(cumulative_kwh - day_kwh, 6000) - 3900, 0))) * rate2 END AS day_tier2_rub,\n       CASE WHEN day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 THEN ((GREATEST(cumulative_kwh - 6000, 0)) - (GREATEST(cumulative_kwh - day_kwh - 6000, 0))) * rate3 END AS day_tier3_rub,\n       CASE WHEN month_kwh >= 0 THEN LEAST(month_kwh, 3900) * rate1 + GREATEST(LEAST(month_kwh, 6000) - 3900, 0) * rate2 + GREATEST(month_kwh - 6000, 0) * rate3 END AS month_rub,\n       CASE WHEN month_kwh IS NOT NULL THEN LEAST(month_kwh, 3900) END AS tier1_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN\n           GREATEST(LEAST(month_kwh, 6000) - 3900, 0)\n       END AS tier2_kwh,\n       CASE WHEN month_kwh IS NOT NULL THEN GREATEST(month_kwh - 6000, 0) END AS tier3_kwh,\n       CASE WHEN month_kwh IS NULL THEN 'Нет данных'\n            WHEN month_gap OR first_month_sample > month + interval '2 hours'\n              OR last_month_sample < LEAST(month + interval '1 month', current_local) - interval '2 hours'\n              THEN 'Неполные показания'\n            WHEN month_correction THEN 'Скачок счётчика'\n            WHEN month = date_trunc('month', current_local)::date THEN 'По сегодня'\n            ELSE 'Полный месяц' END AS status\nFROM quality LEFT JOIN tariffs ON month >= since AND month < until\n), windows AS (\n    SELECT r.*, greatest(c.start_at, r.day::timestamp AT TIME ZONE 'Europe/Moscow') AS lo,\n           least(c.stop_at, (r.day + 1)::timestamp AT TIME ZONE 'Europe/Moscow') AS hi,\n           r.day::timestamp AT TIME ZONE 'Europe/Moscow' AS midnight,\n           c.start_at <= r.day::timestamp AT TIME ZONE 'Europe/Moscow' AND (\n               c.stop_at >= (r.day + 1)::timestamp AT TIME ZONE 'Europe/Moscow'\n               OR (r.day = (now() AT TIME ZONE 'Europe/Moscow')::date AND c.stop_at >= coalesce((\n                   SELECT max(e.ts) FROM energy_monthly_samples e\n                   WHERE e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$' AND e.ts >= now() - interval '2 hours' AND e.ts <= now()\n               ), now()))\n           ) AS whole_day\n    FROM rollup r CROSS JOIN clock c\n    WHERE c.stop_at > c.start_at\n      AND r.day::timestamp AT TIME ZONE 'Europe/Moscow' < c.stop_at\n      AND (r.day + 1)::timestamp AT TIME ZONE 'Europe/Moscow' > c.start_at\n), clipped AS (\n    SELECT w.*, CASE WHEN w.lo = w.midnight THEN anchor.kwh ELSE initial.kwh END AS initial_kwh,\n           ending.kwh AS ending_kwh,\n           anchor.kwh AS midnight_kwh,\n           checks.lowest, checks.highest\n    FROM windows w\n    LEFT JOIN LATERAL (\n        SELECT (e.value #>> '{}')::numeric AS kwh FROM energy_monthly_samples e\n        WHERE NOT w.whole_day AND e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n          AND e.ts BETWEEN w.lo - interval '10 minutes' AND w.lo\n        ORDER BY e.ts DESC LIMIT 1\n    ) initial ON true\n    LEFT JOIN LATERAL (\n        SELECT * FROM (SELECT e.ts, (e.value #>> '{}')::numeric AS kwh FROM energy_monthly_samples e\n        WHERE e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n          AND e.ts BETWEEN w.hi - interval '10 minutes' AND w.hi + interval '10 minutes'\n          AND e.ts <= now()\n          AND CASE WHEN (w.hi AT TIME ZONE 'Europe/Moscow') = date_trunc('month', (w.hi AT TIME ZONE 'Europe/Moscow')) THEN e.ts < w.hi\n                   WHEN (w.hi AT TIME ZONE 'Europe/Moscow')::time = time '00:00' THEN true ELSE e.ts <= w.hi END\n        ORDER BY abs(extract(epoch FROM e.ts - w.hi)), e.ts, (e.value #>> '{}')::numeric DESC LIMIT 1) reading WHERE NOT w.whole_day\n    ) ending ON true\n    LEFT JOIN LATERAL (\n        SELECT * FROM (SELECT e.ts, (e.value #>> '{}')::numeric AS kwh FROM energy_monthly_samples e\n        WHERE e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n          AND e.ts BETWEEN w.midnight - interval '10 minutes' AND w.midnight + interval '10 minutes'\n          AND e.ts <= now()\n          AND CASE WHEN (w.midnight AT TIME ZONE 'Europe/Moscow') = date_trunc('month', (w.midnight AT TIME ZONE 'Europe/Moscow')) THEN e.ts < w.midnight\n                   WHEN (w.midnight AT TIME ZONE 'Europe/Moscow')::time = time '00:00' THEN true ELSE e.ts <= w.midnight END\n        ORDER BY abs(extract(epoch FROM e.ts - w.midnight)), e.ts, (e.value #>> '{}')::numeric DESC LIMIT 1) reading WHERE NOT w.whole_day\n    ) anchor ON true\n    LEFT JOIN LATERAL (\n        SELECT min((e.value #>> '{}')::numeric) AS lowest, max((e.value #>> '{}')::numeric) AS highest,\n               bool_and(delta >= 0) AS monotonic\n        FROM (\n            SELECT e.*, (e.value #>> '{}')::numeric - lag((e.value #>> '{}')::numeric) OVER (ORDER BY e.ts, (e.value #>> '{}')::numeric) AS delta\n            FROM energy_monthly_samples e WHERE NOT w.whole_day AND e.house_id = 'house' AND e.ga = '32/1/59' AND jsonb_typeof(e.value) IN ('number', 'string')\n    AND (e.value #>> '{}') ~ '^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'\n              AND e.ts BETWEEN w.midnight - interval '10 minutes' AND ending.ts\n        ) e\n    ) checks ON checks.monotonic\n), validated AS (\n    SELECT *, day_kwh IS NOT NULL AND cumulative_kwh - day_kwh >= 0 AND day_source IS NULL\n              AND initial_kwh >= midnight_kwh AND ending_kwh >= initial_kwh\n              AND lowest <= midnight_kwh AND highest = ending_kwh\n              AND ending_kwh - midnight_kwh <= day_kwh AS valid_clip\n    FROM clipped\n), measured AS (\n    SELECT *, CASE WHEN valid_clip THEN\n                   cumulative_kwh - day_kwh + initial_kwh - midnight_kwh END AS selected_start_kwh,\n              CASE WHEN valid_clip THEN\n                   cumulative_kwh - day_kwh + ending_kwh - midnight_kwh END AS selected_end_kwh\n    FROM validated\n)\nSELECT day,\n       CASE WHEN whole_day THEN day_kwh ELSE selected_end_kwh - selected_start_kwh END AS day_kwh,\n       CASE WHEN whole_day THEN day_rub ELSE\n           (CASE WHEN selected_end_kwh >= 0 THEN LEAST(selected_end_kwh, 3900) * rate1 + GREATEST(LEAST(selected_end_kwh, 6000) - 3900, 0) * rate2 + GREATEST(selected_end_kwh - 6000, 0) * rate3 END) - (CASE WHEN selected_start_kwh >= 0 THEN LEAST(selected_start_kwh, 3900) * rate1 + GREATEST(LEAST(selected_start_kwh, 6000) - 3900, 0) * rate2 + GREATEST(selected_start_kwh - 6000, 0) * rate3 END)\n       END AS day_rub,\n       CASE WHEN whole_day THEN day_tier1_rub WHEN selected_start_kwh >= 0 THEN ((LEAST(selected_end_kwh, 3900)) - (LEAST(selected_start_kwh, 3900))) * rate1 END AS day_tier1_rub,\n       CASE WHEN whole_day THEN day_tier2_rub WHEN selected_start_kwh >= 0 THEN ((GREATEST(LEAST(selected_end_kwh, 6000) - 3900, 0)) - (GREATEST(LEAST(selected_start_kwh, 6000) - 3900, 0))) * rate2 END AS day_tier2_rub,\n       CASE WHEN whole_day THEN day_tier3_rub WHEN selected_start_kwh >= 0 THEN ((GREATEST(selected_end_kwh - 6000, 0)) - (GREATEST(selected_start_kwh - 6000, 0))) * rate3 END AS day_tier3_rub,\n       CASE WHEN whole_day THEN day_source END AS day_source,\n       lo, hi, rate1, rate2, rate3, month,\n       CASE WHEN whole_day THEN cumulative_kwh - day_kwh ELSE selected_start_kwh END AS prior_kwh\nFROM measured ORDER BY day\n), readings AS (\n    SELECT e.ts, e.ga,\n        CASE WHEN e.ga = '34/1/5' THEN substring(e.value #>> '{}' FROM 'Температура улицы: (-?[0-9]+[.]?[0-9]*)')\n             WHEN e.value #>> '{}' ~ '^-?[0-9]+([.][0-9]+)?$' THEN e.value #>> '{}' END::double precision AS temp,\n        CASE WHEN e.ga = '34/1/5' THEN substring(e.value #>> '{}' FROM 'Мощность: ([0-9]+)')::double precision END AS watts\n    FROM events e\n    WHERE e.house_id = 'house' AND e.type IN ('knx.groupwrite','knx.groupresponse')\n      AND e.ga IN ('34/1/5','32/5/1','33/1/4','33/1/7','33/1/10','33/1/13','33/1/16','33/1/22','33/1/28','33/1/31')\n      AND e.ts >= ($__timeFrom())::timestamptz - interval '2 hours'\n      AND e.ts < least(($__timeTo())::timestamptz, now())\n    UNION ALL\n    SELECT bucket_start, ga, value, NULL\n    FROM lm_trend_archive_samples\n    WHERE house_id = 'house' AND ga = '32/5/1' AND resolution_seconds = 1800\n      AND bucket_end > $__timeFrom() AND bucket_start < $__timeTo()\n), spans AS (\n    SELECT *, least(lead(ts) OVER (PARTITION BY ga ORDER BY ts),\n          ts + CASE WHEN ga LIKE '33/%' THEN interval '2 hours' ELSE interval '1 hour' END) AS until_ts\n    FROM readings\n), pieces AS (\n    -- Each bounded measurement intersects at most two calendar days.\n    SELECT s.*, (s.ts AT TIME ZONE 'Europe/Moscow')::date AS day FROM spans s\n    UNION ALL\n    SELECT s.*, (s.until_ts AT TIME ZONE 'Europe/Moscow')::date FROM spans s\n    WHERE (s.ts AT TIME ZONE 'Europe/Moscow')::date <> (s.until_ts AT TIME ZONE 'Europe/Moscow')::date\n), weighted AS (\n    SELECT day, ga, temp, watts, extract(epoch FROM least(hi, until_ts) - greatest(lo, ts))::float8 AS sec,\n           extract(epoch FROM hi - lo)::float8 AS duration\n    FROM pieces JOIN days USING (day) WHERE ts < hi AND until_ts > lo\n), sensors AS (\n    SELECT day, ga,\n           CASE WHEN sum(sec) FILTER (WHERE temp IS NOT NULL) >= 0.9 * max(duration)\n                THEN sum(sec*temp) / sum(sec) FILTER (WHERE temp IS NOT NULL) END AS t,\n           CASE WHEN sum(sec) FILTER (WHERE watts IS NOT NULL) >= 0.98 * max(duration)\n                THEN sum(sec*watts) / 3600000 END AS heating\n    FROM weighted GROUP BY day, ga\n), weather AS (\n    SELECT day, coalesce(max(t) FILTER (WHERE ga = '34/1/5'), max(t) FILTER (WHERE ga = '32/5/1')) AS outside,\n           CASE WHEN count(t) FILTER (WHERE ga LIKE '33/%') = 8 THEN avg(t) FILTER (WHERE ga LIKE '33/%') END AS inside,\n           max(heating) AS heating\n    FROM sensors GROUP BY day\n), daily AS (\n    SELECT d.*, w.*, extract(epoch FROM hi-lo)/86400 AS fraction\n    FROM days d LEFT JOIN LATERAL (SELECT outside, inside, heating FROM weather WHERE weather.day=d.day) w ON true\n), estimates AS (\n    SELECT *, CASE WHEN outside BETWEEN -9 AND 5\n                   THEN (75.7062639 - 3.84920627 * outside::numeric) * fraction END AS forecast,\n           first_value(prior_kwh) OVER (PARTITION BY month ORDER BY day) AS before_period\n    FROM daily\n), charges AS (\n    SELECT *, before_period + sum(forecast) OVER (PARTITION BY month ORDER BY day) AS after_estimate\n    FROM estimates\n), result AS (\n    SELECT *, (CASE WHEN after_estimate >= 0 THEN LEAST(after_estimate, 3900) * rate1 + GREATEST(LEAST(after_estimate, 6000) - 3900, 0) * rate2 + GREATEST(after_estimate - 6000, 0) * rate3 END) - (CASE WHEN (after_estimate - forecast) >= 0 THEN LEAST((after_estimate - forecast), 3900) * rate1 + GREATEST(LEAST((after_estimate - forecast), 6000) - 3900, 0) * rate2 + GREATEST((after_estimate - forecast) - 6000, 0) * rate3 END) AS forecast_rub,\n           fraction >= 0.99998 AND day_kwh > forecast + greatest(15,forecast*0.15) AS excess\n    FROM charges\n)\nSELECT to_char(day,'DD.MM.YYYY') AS label, day_kwh, day_source, outside, inside, fraction,\n       forecast, excess, CASE WHEN heating BETWEEN 0 AND day_kwh THEN heating END AS heat,\n       CASE WHEN count(day_kwh) OVER () = count(*) OVER () THEN sum(day_kwh) OVER () END AS actual_total,\n       CASE WHEN count(forecast) OVER () = count(*) OVER () THEN sum(forecast) OVER () END AS normal_total,\n       CASE WHEN count(forecast-day_kwh) OVER () = count(*) OVER () THEN sum(forecast-day_kwh) OVER () END AS saved,\n       CASE WHEN count(forecast_rub-day_rub) OVER () = count(*) OVER () THEN sum(forecast_rub-day_rub) OVER () END AS saved_rub\nFROM result ORDER BY day\n"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "suffix: кВт·ч",
+          "noValue": "Нет данных"
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^actual_total$/"
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "text": {
+          "valueSize": 30
+        }
+      },
+      "description": "Период задаёт верхний календарь (МСК). Факт по счётчику. Оценка при 23 °C по 26 обычным дням ноября и декабря 2026 года, при средней уличной температуре от −9 до +5 °C. Частичные дни учтены пропорционально времени. Экономия — разность оценки и факта по всему дому. Минус означает перерасход. Для каждого месяца учитываются уже потраченные кВт·ч и ступени тарифа."
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Оценка при 23 °C",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "suffix: кВт·ч",
+          "noValue": "Нет данных"
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^normal_total$/"
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "text": {
+          "valueSize": 30
+        }
+      },
+      "description": "Период задаёт верхний календарь (МСК). Факт по счётчику. Оценка при 23 °C по 26 обычным дням ноября и декабря 2026 года, при средней уличной температуре от −9 до +5 °C. Частичные дни учтены пропорционально времени. Экономия — разность оценки и факта по всему дому. Минус означает перерасход. Для каждого месяца учитываются уже потраченные кВт·ч и ступени тарифа."
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Экономия энергии",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "suffix: кВт·ч",
+          "noValue": "Нет данных",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          }
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^saved$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "text": {
+          "valueSize": 30
+        }
+      },
+      "description": "Период задаёт верхний календарь (МСК). Факт по счётчику. Оценка при 23 °C по 26 обычным дням ноября и декабря 2026 года, при средней уличной температуре от −9 до +5 °C. Частичные дни учтены пропорционально времени. Экономия — разность оценки и факта по всему дому. Минус означает перерасход. Для каждого месяца учитываются уже потраченные кВт·ч и ступени тарифа."
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Экономия в рублях",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "suffix: ₽",
+          "noValue": "Нет данных",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          }
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^saved_rub$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "text": {
+          "valueSize": 30
+        }
+      },
+      "description": "Период задаёт верхний календарь (МСК). Факт по счётчику. Оценка при 23 °C по 26 обычным дням ноября и декабря 2026 года, при средней уличной температуре от −9 до +5 °C. Частичные дни учтены пропорционально времени. Экономия — разность оценки и факта по всему дому. Минус означает перерасход. Для каждого месяца учитываются уже потраченные кВт·ч и ступени тарифа."
+    },
+    {
+      "id": 5,
+      "type": "volkovlabs-echarts-panel",
+      "title": "Расход дома и оценка при той же погоде",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 1
+        }
+      ],
+      "description": "Столбец — расход всего дома. Тёплые полы оценены по мощности зон контроллера, остаток включает другие приборы и погрешность. При покрытии ниже 98% или оценке выше показания счётчика разбивка скрыта. Пунктир — расход при 23 °C. Коралловая точка — превышение более чем на 15% и 15 кВт·ч за полные сутки, в том числе при прогреве.",
+      "options": {
+        "renderer": "svg",
+        "editorMode": "code",
+        "getOption": "const mode = 'comparison';\n// One shared daily frame. No interpolation across missing observations.\nconst frame = context.panel.data.series[0];\nconst empty = text => ({\n  graphic: [{ type: 'text', left: 'center', top: 'middle',\n    style: { text, fill: '#98a6b8', fontSize: 14, lineHeight: 22, textAlign: 'center' } }],\n  series: [],\n});\nif (!frame?.length) return empty('Нет данных за этот период');\nconst fields = Object.fromEntries(frame.fields.map(f => [f.name, f.values]));\nconst rows = Array.from({ length: frame.length }, (_, i) =>\n  Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v[i]])));\nconst nice = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });\nconst fmt = (v, unit = ' кВт·ч') => v == null ? 'нет данных' : nice.format(v) + unit;\nconst complete = d => d.fraction >= 0.99998;\nconst valid = d => d.day_kwh != null && d.forecast != null;\nconst label = d => d.label.slice(0, rows.length > 100 ? 10 : 5);\nconst palette = { actual: '#5794F2', normal: '#E0B452', eco: '#56B99A', high: '#FF8563', unknown: '#8E97A6' };\nconst base = { animation: false, backgroundColor: 'transparent',\n  grid: { top: 36, bottom: 36, left: 10, right: 15, containLabel: true },\n  legend: { bottom: 0, itemHeight: 10, itemWidth: 17 },\n  yAxis: { type: 'value', name: 'кВт·ч', min: 0 },\n};\nfunction tip(d) {\n  const lines = [d.label + (complete(d) ? '' : ' · часть суток'),\n    'Дом ' + fmt(d.inside, ' °C') + '   /   Улица ' + fmt(d.outside, ' °C'),\n    'По счётчику    ' + fmt(d.day_kwh)];\n  if (d.heat != null) lines.push('Тёплые полы ≈ ' + fmt(d.heat), 'Остальное ≈ ' + fmt(d.day_kwh - d.heat));\n  else lines.push('Нет надёжной разбивки');\n  lines.push('При 23 °C ≈ ' + fmt(d.forecast));\n  if (valid(d)) lines.push((d.day_kwh <= d.forecast ? 'Экономия ≈ ' : 'Сверх оценки ≈ ') + fmt(Math.abs(d.forecast - d.day_kwh)));\n  if (d.excess) lines.push('Повышенный расход · проверьте прогрев');\n  if (d.outside != null && d.forecast == null) lines.push('Улица вне модели от −9 до +5 °C');\n  if (d.day_source) lines.push(d.day_source === 3 ? 'Скачок счётчика' : 'Восстановленный расход');\n  return lines.join('<br>');\n}\nif (mode === 'scatter') {\n  const pts = rows.filter(d => complete(d) && d.inside != null && d.outside != null && d.day_kwh != null);\n  if (!pts.length) return empty('Нет полных суток с замерами\\nв доме и на улице');\n  const groups = [['До 14 °C', palette.eco, d=>d.inside<=14], ['14–21 °C',palette.normal,d=>d.inside>14&&d.inside<21], ['От 21 °C',palette.actual,d=>d.inside>=21]];\n  const avg = fn => pts.reduce((sum,d)=>sum+fn(d),0)/pts.length;\n  const mx = avg(d=>d.inside-d.outside), my = avg(d=>d.day_kwh);\n  const dx = d=>d.inside-d.outside-mx, dy = d=>d.day_kwh-my;\n  const r = avg(d=>dx(d)*dy(d))/Math.sqrt(avg(d=>dx(d)**2)*avg(d=>dy(d)**2));\n  const note = pts.length>=5 && Number.isFinite(r)\n    ? 'Корреляция ' + r.toFixed(2).replace('.',',') + '  ·  суток ' + pts.length : 'Полных суток: ' + pts.length;\n  return { ...base,\n    title: { text:note, right:6, textStyle:{fontSize:12,fontWeight:400,color:palette.unknown} },\n    xAxis: { type:'value',scale:true,axisLabel:{formatter:'{value} °C'} },\n    tooltip: { confine:true, formatter: p=>tip(pts[p.data[2]]) },\n    series:groups.map(([name,color,include])=>({ name,type:'scatter',symbolSize:10,itemStyle:{color},\n      data:pts.flatMap((d,i)=>include(d)?[[d.inside-d.outside,d.day_kwh,i]]:[]) })) };\n}\nconst bar = (name, color, fn) => ({ type:'bar',name,itemStyle:{color},stack:'sum',barMaxWidth:50,data:rows.map(fn) });\nconst unavailable = rows.some(d=>d.forecast==null);\nconst restored = rows.some(d=>d.day_source);\nconst first = rows[0];\nconst caption = rows.some(d=>d.day_kwh==null) ? 'Неполные показания счётчика'\n  : unavailable ? 'Есть дни без погоды или вне модели от −9 до +5 °C'\n  : first.saved_rub==null ? 'Нет тарифа для части периода'\n  : (first.saved>=0?'Экономия ':'Перерасход ') + fmt(Math.abs(first.saved)*100/first.normal_total,' %')\n    + (restored?' · есть восстановленные данные или скачок счётчика':'');\nconst high = rows.flatMap((d,i)=>d.excess?[[i,d.day_kwh]]:[]);\nreturn { ...base, xAxis: { type:'category', data:rows.map(label), axisLabel:{hideOverlap:true}, axisTick:{alignWithLabel:true} },\n  tooltip: { trigger:'axis',confine:true,formatter:ps=>ps.length?tip(rows[(ps[0].seriesType==='scatter'?ps[0].value[0]:ps[0].dataIndex)]):'' },\n  title: { text:caption, right:6, textStyle:{fontSize:12,fontWeight:400,color:palette.unknown} },\n  series: [\n    bar('Тёплые полы',palette.actual,d=>d.heat),\n    bar('Остальное',palette.eco,d=>d.heat==null?null:d.day_kwh-d.heat),\n    ...(rows.some(d=>d.heat==null)?[bar('Без разбивки',palette.unknown,d=>d.heat==null?d.day_kwh:null)]:[]),\n    { name:'Оценка при 23 °C',type:'line',symbolSize:5,showAllSymbol:false,connectNulls:false,\n      lineStyle:{type:'dashed',width:2},itemStyle:{color:palette.normal},data:rows.map(d=>d.forecast) },\n    ...(high.length?[{name:'Повышенный расход', type:'scatter', z:5, symbolSize:11,\n      itemStyle:{color:palette.high,opacity:1},data:high,\n      label:{show:high.length<=5,formatter:p=>'+'+nice.format(p.value[1]-rows[p.value[0]].forecast),\n        position:'top',color:palette.high}}]:[]),\n  ] };\n"
+      }
+    },
+    {
+      "id": 6,
+      "type": "volkovlabs-echarts-panel",
+      "title": "Расход и разница температур дома и улицы",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 13
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 1
+        }
+      ],
+      "description": "Точка — полные сутки. По горизонтали разность температуры внутри и снаружи. Цвет обозначает среднюю температуру восьми комнат. Корреляция Пирсона по выбранным дням включает остывание и прогрев.",
+      "options": {
+        "renderer": "svg",
+        "editorMode": "code",
+        "getOption": "const mode = 'scatter';\n// One shared daily frame. No interpolation across missing observations.\nconst frame = context.panel.data.series[0];\nconst empty = text => ({\n  graphic: [{ type: 'text', left: 'center', top: 'middle',\n    style: { text, fill: '#98a6b8', fontSize: 14, lineHeight: 22, textAlign: 'center' } }],\n  series: [],\n});\nif (!frame?.length) return empty('Нет данных за этот период');\nconst fields = Object.fromEntries(frame.fields.map(f => [f.name, f.values]));\nconst rows = Array.from({ length: frame.length }, (_, i) =>\n  Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v[i]])));\nconst nice = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });\nconst fmt = (v, unit = ' кВт·ч') => v == null ? 'нет данных' : nice.format(v) + unit;\nconst complete = d => d.fraction >= 0.99998;\nconst valid = d => d.day_kwh != null && d.forecast != null;\nconst label = d => d.label.slice(0, rows.length > 100 ? 10 : 5);\nconst palette = { actual: '#5794F2', normal: '#E0B452', eco: '#56B99A', high: '#FF8563', unknown: '#8E97A6' };\nconst base = { animation: false, backgroundColor: 'transparent',\n  grid: { top: 36, bottom: 36, left: 10, right: 15, containLabel: true },\n  legend: { bottom: 0, itemHeight: 10, itemWidth: 17 },\n  yAxis: { type: 'value', name: 'кВт·ч', min: 0 },\n};\nfunction tip(d) {\n  const lines = [d.label + (complete(d) ? '' : ' · часть суток'),\n    'Дом ' + fmt(d.inside, ' °C') + '   /   Улица ' + fmt(d.outside, ' °C'),\n    'По счётчику    ' + fmt(d.day_kwh)];\n  if (d.heat != null) lines.push('Тёплые полы ≈ ' + fmt(d.heat), 'Остальное ≈ ' + fmt(d.day_kwh - d.heat));\n  else lines.push('Нет надёжной разбивки');\n  lines.push('При 23 °C ≈ ' + fmt(d.forecast));\n  if (valid(d)) lines.push((d.day_kwh <= d.forecast ? 'Экономия ≈ ' : 'Сверх оценки ≈ ') + fmt(Math.abs(d.forecast - d.day_kwh)));\n  if (d.excess) lines.push('Повышенный расход · проверьте прогрев');\n  if (d.outside != null && d.forecast == null) lines.push('Улица вне модели от −9 до +5 °C');\n  if (d.day_source) lines.push(d.day_source === 3 ? 'Скачок счётчика' : 'Восстановленный расход');\n  return lines.join('<br>');\n}\nif (mode === 'scatter') {\n  const pts = rows.filter(d => complete(d) && d.inside != null && d.outside != null && d.day_kwh != null);\n  if (!pts.length) return empty('Нет полных суток с замерами\\nв доме и на улице');\n  const groups = [['До 14 °C', palette.eco, d=>d.inside<=14], ['14–21 °C',palette.normal,d=>d.inside>14&&d.inside<21], ['От 21 °C',palette.actual,d=>d.inside>=21]];\n  const avg = fn => pts.reduce((sum,d)=>sum+fn(d),0)/pts.length;\n  const mx = avg(d=>d.inside-d.outside), my = avg(d=>d.day_kwh);\n  const dx = d=>d.inside-d.outside-mx, dy = d=>d.day_kwh-my;\n  const r = avg(d=>dx(d)*dy(d))/Math.sqrt(avg(d=>dx(d)**2)*avg(d=>dy(d)**2));\n  const note = pts.length>=5 && Number.isFinite(r)\n    ? 'Корреляция ' + r.toFixed(2).replace('.',',') + '  ·  суток ' + pts.length : 'Полных суток: ' + pts.length;\n  return { ...base,\n    title: { text:note, right:6, textStyle:{fontSize:12,fontWeight:400,color:palette.unknown} },\n    xAxis: { type:'value',scale:true,axisLabel:{formatter:'{value} °C'} },\n    tooltip: { confine:true, formatter: p=>tip(pts[p.data[2]]) },\n    series:groups.map(([name,color,include])=>({ name,type:'scatter',symbolSize:10,itemStyle:{color},\n      data:pts.flatMap((d,i)=>include(d)?[[d.inside-d.outside,d.day_kwh,i]]:[]) })) };\n}\nconst bar = (name, color, fn) => ({ type:'bar',name,itemStyle:{color},stack:'sum',barMaxWidth:50,data:rows.map(fn) });\nconst unavailable = rows.some(d=>d.forecast==null);\nconst restored = rows.some(d=>d.day_source);\nconst first = rows[0];\nconst caption = rows.some(d=>d.day_kwh==null) ? 'Неполные показания счётчика'\n  : unavailable ? 'Есть дни без погоды или вне модели от −9 до +5 °C'\n  : first.saved_rub==null ? 'Нет тарифа для части периода'\n  : (first.saved>=0?'Экономия ':'Перерасход ') + fmt(Math.abs(first.saved)*100/first.normal_total,' %')\n    + (restored?' · есть восстановленные данные или скачок счётчика':'');\nconst high = rows.flatMap((d,i)=>d.excess?[[i,d.day_kwh]]:[]);\nreturn { ...base, xAxis: { type:'category', data:rows.map(label), axisLabel:{hideOverlap:true}, axisTick:{alignWithLabel:true} },\n  tooltip: { trigger:'axis',confine:true,formatter:ps=>ps.length?tip(rows[(ps[0].seriesType==='scatter'?ps[0].value[0]:ps[0].dataIndex)]):'' },\n  title: { text:caption, right:6, textStyle:{fontSize:12,fontWeight:400,color:palette.unknown} },\n  series: [\n    bar('Тёплые полы',palette.actual,d=>d.heat),\n    bar('Остальное',palette.eco,d=>d.heat==null?null:d.day_kwh-d.heat),\n    ...(rows.some(d=>d.heat==null)?[bar('Без разбивки',palette.unknown,d=>d.heat==null?d.day_kwh:null)]:[]),\n    { name:'Оценка при 23 °C',type:'line',symbolSize:5,showAllSymbol:false,connectNulls:false,\n      lineStyle:{type:'dashed',width:2},itemStyle:{color:palette.normal},data:rows.map(d=>d.forecast) },\n    ...(high.length?[{name:'Повышенный расход', type:'scatter', z:5, symbolSize:11,\n      itemStyle:{color:palette.high,opacity:1},data:high,\n      label:{show:high.length<=5,formatter:p=>'+'+nice.format(p.value[1]-rows[p.value[0]].forecast),\n        position:'top',color:palette.high}}]:[]),\n  ] };\n"
+      }
+    },
+    {
+      "id": 7,
+      "type": "volkovlabs-echarts-panel",
+      "title": "Когда включить отопление к приезду",
+      "datasource": {
+        "type": "postgres",
+        "uid": "cottage-monitoring-pg"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 13
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT 1 AS planner"
+        }
+      ],
+      "description": "Расчёт от 11 °C по фактическому прогреву 11–12 декабря 2026. Только подсказка, отопление не переключается.",
+      "options": {
+        "renderer": "svg",
+        "editorMode": "code",
+        "getOption": "// Планировщик работает только как подсказка и не управляет отоплением.\n// Элементы живут внутри панели, чтобы выбор сохранялся при её автообновлении.\nconst element = context.panel.chart?.getDom?.();\nif (element && !element.querySelector('[data-energy-return]')) {\n  if (getComputedStyle(element).position === 'static') element.style.position = 'relative';\n  const form = document.createElement('form');\n  form.dataset.energyReturn = 'true';\n  form.setAttribute('aria-label', 'Планирование отопления к приезду');\n  Object.assign(form.style, {\n    position: 'absolute', inset: '0', zIndex: '10', overflow: 'auto',\n    display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px',\n    padding: '8px', boxSizing: 'border-box', color: 'var(--text-primary, inherit)',\n    font: '14px/1.35 sans-serif',\n  });\n  const controls = document.createElement('div');\n  Object.assign(controls.style, { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'end' });\n  const control = (labelText, input) => {\n    const label = document.createElement('label');\n    Object.assign(label.style, { display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '12px' });\n    label.append(document.createTextNode(labelText), input);\n    Object.assign(input.style, {\n      color: 'var(--text-primary, inherit)', background: 'var(--background-primary, transparent)',\n      border: '1px solid var(--border-medium, #888)', borderRadius: '3px',\n      padding: '4px 6px', font: 'inherit', minHeight: '30px', boxSizing: 'border-box',\n    });\n    controls.append(label);\n  };\n  const date = document.createElement('input');\n  date.type = 'date';\n  const time = document.createElement('input');\n  time.type = 'time';\n  time.value = '00:00';\n  const target = document.createElement('select');\n  for (const value of [18, 20, 21, 22, 23]) {\n    const option = document.createElement('option');\n    option.value = String(value);\n    option.textContent = value + ' °C';\n    target.append(option);\n  }\n  target.value = '21';\n  control('Дата приезда', date);\n  control('Время · МСК', time);\n  control('Цель', target);\n  // Москва круглый год UTC+3; расчёт не зависит от часового пояса браузера.\n  const moscowNow = new Date(Date.now() + 3 * 60 * 60 * 1000);\n  const saturday = new Date(Date.UTC(moscowNow.getUTCFullYear(), moscowNow.getUTCMonth(), moscowNow.getUTCDate()));\n  let days = (6 - saturday.getUTCDay() + 7) % 7;\n  if (days === 0 && (moscowNow.getUTCHours() || moscowNow.getUTCMinutes() || moscowNow.getUTCSeconds())) days = 7;\n  saturday.setUTCDate(saturday.getUTCDate() + days);\n  date.value = saturday.toISOString().slice(0, 10);\n  const result = document.createElement('div');\n  result.setAttribute('aria-live', 'polite');\n  Object.assign(result.style, { fontSize: '18px', fontWeight: '600' });\n  const detail = document.createElement('div');\n  Object.assign(detail.style, { fontSize: '12px', color: 'var(--text-secondary, inherit)' });\n  detail.textContent = 'Оценка по прогреву 11 декабря 2026: внутри было 11 °C, снаружи −9 °C. При других условиях время может отличаться.';\n  const duration = { 18: 276, 20: 460, 21: 570, 22: 898, 23: 1027 };\n  const format = new Intl.DateTimeFormat('ru-RU', {\n    timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', year: 'numeric',\n    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',\n  });\n  function update() {\n    const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(date.value);\n    const clock = /^(\\d{2}):(\\d{2})$/.exec(time.value);\n    if (!match || !clock || !duration[target.value]) {\n      result.textContent = 'Выберите дату и время приезда';\n      return;\n    }\n    const arrival = Date.UTC(+match[1], +match[2] - 1, +match[3], +clock[1] - 3, +clock[2]);\n    const start = arrival - duration[target.value] * 60000;\n    const minutes = duration[target.value];\n    result.textContent = 'Включить: ' + format.format(new Date(start)) + ' МСК';\n    const elapsed = Math.floor(minutes / 60) + ' ч ' + String(minutes % 60).padStart(2, '0') + ' мин';\n    detail.textContent = 'Для ' + target.value + ' °C заложено ' + elapsed + '. По прогреву 11 декабря 2026: внутри было 11 °C, снаружи −9 °C. При других условиях время может отличаться.' + (start < Date.now() ? ' Расчётное время включения уже прошло.' : '');\n  }\n  form.addEventListener('submit', event => event.preventDefault());\n  form.addEventListener('input', update);\n  form.addEventListener('change', update);\n  form.append(controls, result, detail);\n  element.append(form);\n  update();\n}\nreturn { animation: false, backgroundColor: 'transparent' };\n"
+      }
+    }
+  ],
+  "timepicker": {
+    "quick_ranges": [
+      {
+        "display": "1 час",
+        "from": "now-1h",
+        "to": "now"
+      },
+      {
+        "display": "6 часов",
+        "from": "now-6h",
+        "to": "now"
+      },
+      {
+        "display": "24 часа",
+        "from": "now-24h",
+        "to": "now"
+      },
+      {
+        "display": "7 дней",
+        "from": "now-6d/d",
+        "to": "now"
+      },
+      {
+        "display": "Последние 30 дней",
+        "from": "now-29d/d",
+        "to": "now"
+      },
+      {
+        "display": "Этот месяц",
+        "from": "now/M",
+        "to": "now"
+      },
+      {
+        "display": "12 месяцев",
+        "from": "now-11M/M",
+        "to": "now"
+      },
+      {
+        "display": "5 минут",
+        "from": "now-5m",
+        "to": "now"
+      },
+      {
+        "display": "15 минут",
+        "from": "now-15m",
+        "to": "now"
+      },
+      {
+        "display": "30 минут",
+        "from": "now-30m",
+        "to": "now"
+      },
+      {
+        "display": "3 часа",
+        "from": "now-3h",
+        "to": "now"
+      },
+      {
+        "display": "12 часов",
+        "from": "now-12h",
+        "to": "now"
+      },
+      {
+        "display": "48 часов",
+        "from": "now-2d",
+        "to": "now"
+      },
+      {
+        "display": "Последние 7 × 24 часа",
+        "from": "now-7d",
+        "to": "now"
+      },
+      {
+        "display": "Последние 30 × 24 часа",
+        "from": "now-30d",
+        "to": "now"
+      },
+      {
+        "display": "90 дней",
+        "from": "now-90d",
+        "to": "now"
+      },
+      {
+        "display": "6 месяцев",
+        "from": "now-6M",
+        "to": "now"
+      },
+      {
+        "display": "Последний год",
+        "from": "now-1y",
+        "to": "now"
+      },
+      {
+        "display": "2 года",
+        "from": "now-2y",
+        "to": "now"
+      },
+      {
+        "display": "5 лет",
+        "from": "now-5y",
+        "to": "now"
+      },
+      {
+        "display": "Вчера",
+        "from": "now-1d/d",
+        "to": "now-1d/d"
+      },
+      {
+        "display": "Позавчера",
+        "from": "now-2d/d",
+        "to": "now-2d/d"
+      },
+      {
+        "display": "Этот день неделю назад",
+        "from": "now-7d/d",
+        "to": "now-7d/d"
+      },
+      {
+        "display": "Прошлая неделя",
+        "from": "now-1w/w",
+        "to": "now-1w/w"
+      },
+      {
+        "display": "Прошлый месяц",
+        "from": "now-1M/M",
+        "to": "now-1M/M"
+      },
+      {
+        "display": "Прошлый год",
+        "from": "now-1y/y",
+        "to": "now-1y/y"
+      },
+      {
+        "display": "Прошлый финансовый квартал",
+        "from": "now-1Q/fQ",
+        "to": "now-1Q/fQ"
+      },
+      {
+        "display": "Прошлый финансовый год",
+        "from": "now-1y/fy",
+        "to": "now-1y/fy"
+      },
+      {
+        "display": "Сегодня до текущего момента",
+        "from": "now/d",
+        "to": "now"
+      },
+      {
+        "display": "Сегодня целиком",
+        "from": "now/d",
+        "to": "now/d"
+      },
+      {
+        "display": "С начала недели",
+        "from": "now/w",
+        "to": "now"
+      },
+      {
+        "display": "Эта неделя целиком",
+        "from": "now/w",
+        "to": "now/w"
+      },
+      {
+        "display": "Этот месяц целиком",
+        "from": "now/M",
+        "to": "now/M"
+      },
+      {
+        "display": "С начала года",
+        "from": "now/y",
+        "to": "now"
+      },
+      {
+        "display": "Этот год целиком",
+        "from": "now/y",
+        "to": "now/y"
+      },
+      {
+        "display": "С начала финансового квартала",
+        "from": "now/fQ",
+        "to": "now"
+      },
+      {
+        "display": "Финансовый квартал целиком",
+        "from": "now/fQ",
+        "to": "now/fQ"
+      },
+      {
+        "display": "С начала финансового года",
+        "from": "now/fy",
+        "to": "now"
+      },
+      {
+        "display": "Финансовый год целиком",
+        "from": "now/fy",
+        "to": "now/fy"
+      }
+    ]
+  }
+}
