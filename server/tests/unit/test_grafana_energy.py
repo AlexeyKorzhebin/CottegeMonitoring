@@ -394,3 +394,19 @@ def test_overview_light_count_distinguishes_unknown_states():
     result = subprocess.run([*shlex.split(command), "-qXAt", "-v", "ON_ERROR_STOP=1"],
                             input=sql, text=True, capture_output=True, check=True)
     assert result.stdout.splitlines() == ["0|20", "1|18"]
+
+
+def test_period_summary_never_presents_partial_sum_as_complete():
+    command = os.getenv('GRAFANA_TEST_PSQL')
+    if not command:
+        pytest.skip('Set GRAFANA_TEST_PSQL for period summary fixture')
+    g = load_generator()
+    for rows, expected in [
+        ('(10::numeric,70::numeric,NULL::int),(20,160,NULL)', '30|230.00'),
+        ('(10::numeric,70::numeric,NULL::int),(NULL,NULL,NULL)', 'missing|missing'),
+        ('(10::numeric,NULL::numeric,NULL::int)', '10|missing'),
+    ]:
+        days = 'SELECT * FROM (VALUES ' + rows + ') d(day_kwh,day_rub,day_source)'
+        sql = "SELECT coalesce(kwh::text,'missing'),coalesce(rub::text,'missing') FROM (" + g.energy_period_summary_sql(days) + ') q;'
+        r = subprocess.run([*shlex.split(command), '-XqAt', '-v', 'ON_ERROR_STOP=1'], input=sql, text=True, capture_output=True, check=True)
+        assert r.stdout.strip() == expected

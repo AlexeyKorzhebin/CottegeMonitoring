@@ -1202,6 +1202,20 @@ FROM measured ORDER BY day
 """.strip()
 
 
+def energy_period_summary_sql(days_sql=None):
+    days_sql = days_sql if days_sql is not None else energy_selected_days_sql()
+    return f"""WITH days AS ({days_sql})
+SELECT CASE WHEN count(*) > 0 AND count(day_kwh) = count(*) THEN sum(day_kwh) END AS kwh,
+       CASE WHEN count(*) > 0 AND count(day_kwh) = count(*) AND count(day_rub) = count(*)
+            THEN round(sum(day_rub), 2) END AS rub,
+       CASE WHEN count(*) = 0 THEN 'Нет данных за период'
+            WHEN count(day_kwh) < count(*) THEN 'Неполные данные: ' || (count(*) - count(day_kwh))::text || ' дн.'
+            WHEN count(day_rub) < count(*) THEN 'Тариф не задан для части периода'
+            WHEN count(day_source) > 0 THEN 'Оценка · есть восстановленные показания'
+            ELSE 'Оценка по показаниям и тарифам' END AS quality
+FROM days"""
+
+
 def energy_current_month_sql():
     sql = energy_rollup_sql("now()", "now() + interval '1 microsecond'")
     return f"""
@@ -1871,6 +1885,32 @@ SELECT since::timestamp AT TIME ZONE '{ENERGY_TIMEZONE}' AS time,
 FROM tariffs WHERE $__timeFilter(since::timestamp AT TIME ZONE '{ENERGY_TIMEZONE}')""",
         },
     })
+    # Append with new IDs so links and shared-query references remain stable.
+    for panel in result["panels"]:
+        if panel["gridPos"]["y"] >= 4:
+            panel["gridPos"]["y"] += 4
+    period_id = max(p["id"] for p in result["panels"]) + 1
+    for i, (title, field, unit) in enumerate((
+        ("Расход за выбранный период", "kwh", "suffix: кВт·ч"),
+        ("Стоимость за выбранный период", "rub", "suffix: ₽"),
+        ("Сверка за выбранный период", "quality", "string"),
+    )):
+        panel = stat(title, i * 8, 4, 8, 4,
+                     energy_period_summary_sql() if i == 0 else None,
+                     unit=unit, decimals=2, graph_mode="none", text_mode="value",
+                     color_mode="none", no_value="Нет полного расчёта",
+                     reduce_fields="/^" + field + "$/",
+                     description="Период задаётся календарём справа вверху, по МСК. "
+                     "Стоимость — оценка без долгов, перерасчётов и платежей. "
+                     "Учитываются ставки и накопленный расход каждого месяца. "
+                     "При пропусках полный итог не показывается. Для целого месяца выбирайте "
+                     "от 00:00 первого числа до 00:00 первого числа следующего месяца.")
+        panel["id"] = period_id + i
+        panel["options"]["text"] = {"valueSize": 34 if i < 2 else 18}
+        if i:
+            reuse_panel_query(panel, period_id)
+        result["panels"].append(panel)
+    result["panels"].sort(key=lambda p: (p["gridPos"]["y"], p["gridPos"]["x"]))
     return result
 
 
